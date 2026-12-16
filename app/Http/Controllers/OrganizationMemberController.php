@@ -9,6 +9,7 @@ use App\Models\OrganizationInvitation;
 use App\Models\OrganizationMember;
 use App\Models\ProjectMember;
 use App\Models\User;
+use App\Services\OrganizationSeatService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,8 +34,11 @@ class OrganizationMemberController extends Controller
         ]);
     }
 
-    public function invite(Request $request, Organization $organization): RedirectResponse
-    {
+    public function invite(
+        Request $request,
+        Organization $organization,
+        OrganizationSeatService $seatService,
+    ): RedirectResponse {
         $this->organizationAdmin($request, $organization);
 
         $validated = $request->validate([
@@ -48,11 +52,7 @@ class OrganizationMemberController extends Controller
             return redirect()->back()->withErrors(['email' => 'This user is already an organization member.']);
         }
 
-        if ($user && $user->organizationMemberships()->exists()) {
-            return redirect()->back()->withErrors(['email' => 'This user already belongs to another organization.']);
-        }
-
-        if ($organization->members()->count() >= config('platform.free_plan.members_per_organization')) {
+        if ($seatService->isFull($organization)) {
             return redirect()->back()->withErrors([
                 'email' => 'The organization has no available member seats. Upgrade the organization plan to invite this person.',
             ]);
@@ -63,14 +63,27 @@ class OrganizationMemberController extends Controller
         }
 
         $token = Str::random(40);
-        $invitation = $organization->invitations()->create([
-            'email' => $email,
-            'role' => $validated['role'],
-            'invited_by_id' => $request->user()->id,
-            'token' => $token,
-            'status' => 'PENDING',
-            'expires_at' => now()->addDays(7),
-        ]);
+        $invitation = DB::transaction(function () use ($organization, $request, $validated, $email, $token, $seatService): ?OrganizationInvitation {
+            $lockedOrganization = Organization::whereKey($organization->id)->lockForUpdate()->firstOrFail();
+            if ($seatService->isFull($lockedOrganization)) {
+                return null;
+            }
+
+            return $lockedOrganization->invitations()->create([
+                'email' => $email,
+                'role' => $validated['role'],
+                'invited_by_id' => $request->user()->id,
+                'token' => $token,
+                'status' => 'PENDING',
+                'expires_at' => now()->addDays(7),
+            ]);
+        });
+
+        if (! $invitation) {
+            return redirect()->back()->withErrors([
+                'email' => 'The organization has no available member seats. Upgrade the organization plan to invite this person.',
+            ]);
+        }
 
         Mail::to($email)->send(new WorkspaceInvitationMail(
             $organization->name,
@@ -228,12 +241,15 @@ class OrganizationMemberController extends Controller
         ]);
     }
 
-    public function acceptInvitation(Request $request, string $token): RedirectResponse
-    {
+    public function acceptInvitation(
+        Request $request,
+        string $token,
+        OrganizationSeatService $seatService,
+    ): RedirectResponse {
         $invitation = OrganizationInvitation::where('token', $token)->where('status', 'PENDING')->firstOrFail();
         $this->ensureInvitationEmailMatches($invitation, $request->user());
 
-        $result = DB::transaction(function () use ($invitation, $request): string {
+        $result = DB::transaction(function () use ($invitation, $request, $seatService): string {
             $lockedInvitation = OrganizationInvitation::whereKey($invitation->id)->lockForUpdate()->firstOrFail();
             if ($lockedInvitation->status !== 'PENDING') {
                 abort(404);
@@ -247,17 +263,16 @@ class OrganizationMemberController extends Controller
             }
 
             $organization = Organization::whereKey($lockedInvitation->organization_id)->lockForUpdate()->firstOrFail();
+            if (! $organization->hasActiveSubscription()) {
+                return 'subscription_inactive';
+            }
+
             $membership = OrganizationMember::where('organization_id', $organization->id)
                 ->where('user_id', $request->user()->id)
                 ->first();
 
-            if (! $membership && $request->user()->organizationMemberships()->exists()) {
-                return 'other_organization';
-            }
-
-            if (! $membership
-                && $organization->members()->count() >= config('platform.free_plan.members_per_organization')) {
-                $lockedInvitation->update(['status' => 'INVALID']);
+            if (! $membership && $seatService->isFull($organization)) {
+                $seatService->invalidatePendingInvitations($organization);
 
                 return 'full';
             }
@@ -275,6 +290,10 @@ class OrganizationMemberController extends Controller
                 'accepted_at' => now(),
             ]);
 
+            if (! $membership && $seatService->isFull($organization)) {
+                $seatService->invalidatePendingInvitations($organization);
+            }
+
             return 'accepted';
         });
 
@@ -288,9 +307,9 @@ class OrganizationMemberController extends Controller
             ]);
         }
 
-        if ($result === 'other_organization') {
+        if ($result === 'subscription_inactive') {
             return redirect()->back()->withErrors([
-                'invitation' => 'You already belong to another organization and cannot join this organization.',
+                'invitation' => 'This organization subscription is inactive. Contact an organization finance manager.',
             ]);
         }
 

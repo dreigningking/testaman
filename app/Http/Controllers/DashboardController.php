@@ -33,6 +33,12 @@ class DashboardController extends Controller
 
         $projects = ProjectMember::query()
             ->where('user_id', $user->id)
+            ->whereHas('project', fn (Builder $query) => $query
+                ->whereNull('organization_id')
+                ->orWhereHas('organization.currentSubscription', fn (Builder $subscriptionQuery) => $subscriptionQuery
+                    ->where(fn (Builder $periodQuery) => $periodQuery
+                        ->whereNull('current_period_end')
+                        ->orWhere('current_period_end', '>', now()))))
             ->with([
                 'project:id,organization_id,name,url',
                 'project.organization:id,name',
@@ -49,6 +55,12 @@ class DashboardController extends Controller
             ]);
 
         $submissions = TestSubmission::query()
+            ->whereHas('project', fn (Builder $query) => $query
+                ->whereNull('organization_id')
+                ->orWhereHas('organization.currentSubscription', fn (Builder $subscriptionQuery) => $subscriptionQuery
+                    ->where(fn (Builder $periodQuery) => $periodQuery
+                        ->whereNull('current_period_end')
+                        ->orWhere('current_period_end', '>', now()))))
             ->whereHas('project.members', fn (Builder $query) => $query->where('user_id', $user->id))
             ->where(function (Builder $query) use ($user): void {
                 $query->where('user_id', $user->id)

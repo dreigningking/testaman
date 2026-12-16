@@ -20,7 +20,7 @@ class ProjectController extends Controller
     {
         $user = $request->user();
 
-        $membershipsQuery = ProjectMember::with(['project.creator'])
+        $membershipsQuery = ProjectMember::with(['project.creator', 'project.organization.currentSubscription.plan'])
             ->where('user_id', $user->id);
 
         if ($request->filled('organization_id')) {
@@ -29,19 +29,21 @@ class ProjectController extends Controller
 
         $memberships = $membershipsQuery->get();
 
-        $projects = $memberships->map(function ($membership) {
-            $project = $membership->project;
-            $project->user_role = $membership->role;
+        $projects = $memberships->filter(fn ($membership): bool => $membership->project->organization?->hasActiveSubscription() ?? true)
+            ->map(function ($membership) {
+                $project = $membership->project;
+                $project->user_role = $membership->role;
 
-            return $project;
-        });
+                return $project;
+            });
 
         return Inertia::render('Projects/Index', [
             'projects' => $projects,
-            'organizations' => OrganizationMember::with('organization')
+            'organizations' => OrganizationMember::with('organization.currentSubscription.plan')
                 ->where('user_id', $user->id)
                 ->whereIn('role', ['ADMIN', 'PROJECT_MANAGER'])
                 ->get()
+                ->filter(fn (OrganizationMember $membership): bool => $membership->organization->hasActiveSubscription())
                 ->map(fn (OrganizationMember $membership) => [
                     'id' => $membership->organization->id,
                     'name' => $membership->organization->name,
@@ -69,7 +71,7 @@ class ProjectController extends Controller
             abort(403, 'Only organization admins and project managers can create projects.');
         }
 
-        $project = DB::transaction(function () use ($organization, $request, $validated): ?Project {
+        $result = DB::transaction(function () use ($organization, $request, $validated): string|Project {
             $lockedOrganization = Organization::whereKey($organization->id)->lockForUpdate()->firstOrFail();
             $membership = OrganizationMember::where('organization_id', $lockedOrganization->id)
                 ->where('user_id', $request->user()->id)
@@ -79,8 +81,13 @@ class ProjectController extends Controller
                 abort(403, 'Only organization admins and project managers can create projects.');
             }
 
-            if ($lockedOrganization->projects()->count() >= config('platform.free_plan.projects_per_organization')) {
-                return null;
+            $subscription = $lockedOrganization->currentSubscription()->with('plan')->first();
+            if (! $subscription?->isEntitled()) {
+                return 'inactive';
+            }
+
+            if ($lockedOrganization->projects()->count() >= $subscription->plan->project_limit) {
+                return 'limit';
             }
 
             $project = Project::create([
@@ -109,11 +116,18 @@ class ProjectController extends Controller
             return $project;
         });
 
-        if (! $project) {
+        if ($result === 'inactive') {
+            return redirect()->route('organizations.subscription.show', $organization->id)
+                ->with('error', 'This organization subscription is inactive. Renew it to create projects.');
+        }
+
+        if ($result === 'limit') {
             return redirect()->back()->withErrors([
                 'organization_id' => 'This organization has reached its project limit. Upgrade the plan to create another project.',
             ]);
         }
+
+        $project = $result;
 
         return redirect()->route('projects.show', $project->id)->with('success', 'Project created successfully!');
     }

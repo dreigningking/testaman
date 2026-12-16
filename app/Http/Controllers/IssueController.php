@@ -103,6 +103,11 @@ class IssueController extends Controller
         ]);
 
         $project = Project::findOrFail($validated['project_id']);
+        if ($project->organization && ! $project->organization->hasActiveSubscription()) {
+            return redirect()->route('organizations.subscription.show', $project->organization_id)
+                ->with('error', 'This organization subscription is inactive. Renew it to report issues.');
+        }
+
         $member = ProjectMember::where('project_id', $project->id)
             ->where('user_id', $request->user()->id)
             ->firstOrFail();

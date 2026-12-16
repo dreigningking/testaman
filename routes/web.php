@@ -6,7 +6,9 @@ use App\Http\Controllers\IssueController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\OrganizationMemberController;
+use App\Http\Controllers\OrganizationSubscriptionController;
 use App\Http\Controllers\PageController;
+use App\Http\Controllers\PaymentWebhookController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\ProjectMemberController;
@@ -38,6 +40,13 @@ Route::middleware('auth')->group(function () {
 Route::get('/project-invitations/{token}', [InvitationController::class, 'show'])
     ->name('project-invitations.show');
 
+Route::post('/paystack/webhook', PaymentWebhookController::class)
+    ->defaults('provider', 'paystack')
+    ->name('paystack.webhook');
+Route::post('/flutterwave/webhook', PaymentWebhookController::class)
+    ->defaults('provider', 'flutterwave')
+    ->name('flutterwave.webhook');
+
 Route::middleware('auth')->group(function () {
     Route::post('/project-invitations/{token}/accept', [InvitationController::class, 'accept'])
         ->name('project-invitations.accept');
@@ -45,17 +54,34 @@ Route::middleware('auth')->group(function () {
         ->name('project-invitations.decline');
 });
 
-Route::middleware(['auth', 'verified'])->group(function () {
+Route::middleware(['auth', 'verified', 'organization.subscription.active'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
     // Organizations
     Route::get('/organizations', [OrganizationController::class, 'index'])->name('organizations.index');
     Route::post('/organizations', [OrganizationController::class, 'store'])->name('organizations.store');
-    Route::get('/organizations/{organization}/members', [OrganizationMemberController::class, 'index'])->name('organizations.members.index');
-    Route::post('/organizations/{organization}/members/invite', [OrganizationMemberController::class, 'invite'])->name('organizations.members.invite');
-    Route::patch('/organizations/{organization}/members/{member}/role', [OrganizationMemberController::class, 'updateRole'])->name('organizations.members.role');
-    Route::delete('/organizations/{organization}/members/{member}', [OrganizationMemberController::class, 'destroy'])->name('organizations.members.destroy');
-    Route::delete('/organizations/{organization}/invitations/{invitation}', [OrganizationMemberController::class, 'destroyInvitation'])->name('organizations.invitations.destroy');
+    Route::get('/organizations/{organization}/subscription', [OrganizationSubscriptionController::class, 'show'])
+        ->name('organizations.subscription.show');
+    Route::patch('/organizations/{organization}/billing-country', [OrganizationSubscriptionController::class, 'updateBillingCountry'])
+        ->name('organizations.subscription.country');
+    Route::post('/organizations/{organization}/subscription/checkout/{plan}', [OrganizationSubscriptionController::class, 'checkout'])
+        ->name('organizations.subscription.checkout');
+    Route::post('/organizations/{organization}/subscription/cancel-auto-renewal', [OrganizationSubscriptionController::class, 'cancelAutoRenewal'])
+        ->name('organizations.subscription.cancel');
+    Route::post('/organizations/{organization}/subscription/resume-auto-renewal', [OrganizationSubscriptionController::class, 'resumeAutoRenewal'])
+        ->name('organizations.subscription.resume');
+    Route::post('/organizations/{organization}/subscription/billing-portal', [OrganizationSubscriptionController::class, 'billingPortal'])
+        ->name('organizations.subscription.portal');
+    Route::get('/organizations/{organization}/members', [OrganizationMemberController::class, 'index'])
+        ->name('organizations.members.index');
+    Route::post('/organizations/{organization}/members/invite', [OrganizationMemberController::class, 'invite'])
+        ->name('organizations.members.invite');
+    Route::patch('/organizations/{organization}/members/{member}/role', [OrganizationMemberController::class, 'updateRole'])
+        ->name('organizations.members.role');
+    Route::delete('/organizations/{organization}/members/{member}', [OrganizationMemberController::class, 'destroy'])
+        ->name('organizations.members.destroy');
+    Route::delete('/organizations/{organization}/invitations/{invitation}', [OrganizationMemberController::class, 'destroyInvitation'])
+        ->name('organizations.invitations.destroy');
     // Profile Routes
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');

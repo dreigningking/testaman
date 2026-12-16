@@ -6,8 +6,10 @@ use App\Mail\WorkspaceInvitationMail;
 use App\Models\Invitation;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
+use App\Models\OrganizationSubscription;
 use App\Models\Project;
 use App\Models\ProjectMember;
+use App\Models\SubscriptionPlan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -396,6 +398,12 @@ class InvitationTest extends TestCase
             'organization_id' => $organization->id,
             'user_id' => $admin->id,
             'role' => 'ADMIN',
+        ]);
+        OrganizationSubscription::create([
+            'organization_id' => $organization->id,
+            'subscription_plan_id' => SubscriptionPlan::where('slug', 'free')->value('id'),
+            'provider' => 'free',
+            'status' => 'active',
         ]);
 
         $project = Project::create([

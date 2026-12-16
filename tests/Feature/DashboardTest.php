@@ -4,9 +4,11 @@ namespace Tests\Feature;
 
 use App\Models\Organization;
 use App\Models\OrganizationMember;
+use App\Models\OrganizationSubscription;
 use App\Models\Page;
 use App\Models\Project;
 use App\Models\ProjectMember;
+use App\Models\SubscriptionPlan;
 use App\Models\TestPath;
 use App\Models\TestProfile;
 use App\Models\TestSession;
@@ -30,6 +32,12 @@ class DashboardTest extends TestCase
             'organization_id' => $organization->id,
             'user_id' => $user->id,
             'role' => 'ADMIN',
+        ]);
+        OrganizationSubscription::create([
+            'organization_id' => $organization->id,
+            'subscription_plan_id' => SubscriptionPlan::where('slug', 'free')->value('id'),
+            'provider' => 'free',
+            'status' => 'active',
         ]);
 
         $adminProject = $this->createProject($organization, $user, 'ADMIN');
@@ -61,6 +69,38 @@ class DashboardTest extends TestCase
                 ->where('submissions.0.id', $ownSubmission->id)
                 ->where('submissions.1.id', $visibleSubmission->id)
                 ->missing('submissions.2')
+            );
+    }
+
+    public function test_dashboard_hides_projects_and_submissions_from_an_expired_organization(): void
+    {
+        $user = User::factory()->create();
+        $organization = Organization::create([
+            'name' => 'Expired Dashboard Organization',
+            'created_by_id' => $user->id,
+        ]);
+        OrganizationMember::create([
+            'organization_id' => $organization->id,
+            'user_id' => $user->id,
+            'role' => 'ADMIN',
+        ]);
+        OrganizationSubscription::create([
+            'organization_id' => $organization->id,
+            'subscription_plan_id' => SubscriptionPlan::where('slug', 'free')->value('id'),
+            'provider' => 'free',
+            'status' => 'active',
+            'current_period_end' => now()->subMinute(),
+        ]);
+        $project = $this->createProject($organization, $user, 'ADMIN');
+        $this->createSubmission($project, $user, 'This feedback is not available after expiry.');
+
+        $this->actingAs($user)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->has('organizations', 1)
+                ->has('projects', 0)
+                ->has('submissions', 0)
             );
     }
 

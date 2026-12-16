@@ -36,6 +36,12 @@ class TestProfileController extends Controller
     {
         $profiles = TestProfile::with(['sessions' => function ($query) use ($request): void {
             $query->where('user_id', $request->user()->id)
+                ->whereHas('project', fn ($projectQuery) => $projectQuery
+                    ->whereNull('organization_id')
+                    ->orWhereHas('organization.currentSubscription', fn ($subscriptionQuery) => $subscriptionQuery
+                        ->where(fn ($periodQuery) => $periodQuery
+                            ->whereNull('current_period_end')
+                            ->orWhere('current_period_end', '>', now()))))
                 ->with(['project', 'currentPage']);
         }])
             ->where('user_id', $request->user()->id)

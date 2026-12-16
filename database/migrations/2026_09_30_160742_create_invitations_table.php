@@ -18,11 +18,30 @@ return new class extends Migration
             $table->enum('role', ['ADMIN', 'TESTER', 'DEVELOPER']);
             $table->foreignId('invited_by_id')->constrained('users')->cascadeOnDelete();
             $table->string('token')->unique();
-            $table->enum('status', ['PENDING', 'ACCEPTED', 'EXPIRED'])->default('PENDING');
+            $table->enum('status', ['PENDING', 'ACCEPTED', 'EXPIRED', 'DECLINED', 'REVOKED', 'INVALID'])->default('PENDING');
             $table->timestamp('expires_at')->nullable();
             $table->timestamp('accepted_at')->nullable();
+            $table->foreignId('revoked_by_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->timestamp('revoked_at')->nullable();
             $table->timestamps();
         });
+        Schema::create('organization_invitations', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('organization_id')->constrained()->cascadeOnDelete();
+            $table->string('email');
+            $table->string('role');
+            $table->foreignId('invited_by_id')->constrained('users')->cascadeOnDelete();
+            $table->string('token')->unique();
+            $table->string('status')->default('PENDING');
+            $table->timestamp('expires_at');
+            $table->timestamp('accepted_at')->nullable();
+            $table->foreignId('revoked_by_id')->nullable()->constrained('users')->nullOnDelete();
+            $table->timestamp('revoked_at')->nullable();
+            $table->timestamps();
+
+            $table->index(['organization_id', 'status']);
+        });
+
     }
 
     /**
@@ -30,6 +49,7 @@ return new class extends Migration
      */
     public function down(): void
     {
+        Schema::dropIfExists('organization_invitations');
         Schema::dropIfExists('invitations');
     }
 };

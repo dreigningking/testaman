@@ -14,6 +14,7 @@ return new class extends Migration
         Schema::create('test_profiles', function (Blueprint $table) {
             $table->id();
             $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->foreignId('project_id')->nullable()->constrained('projects')->cascadeOnDelete();
             $table->string('device_type');
             $table->string('operating_system');
             $table->string('browser')->nullable();

@@ -116,6 +116,9 @@ Use a bot to crawl the website pages and
 automatically create the pages into one path.
 let user sort the pages into multiple paths 
 let user duplicate pages
+crowdsource testers, projects
+review testers, organizations
+mobile app.
 
 
 ------------------
@@ -126,5 +129,12 @@ can be declined by user
 when declined or revoked, show button to go to dashboard or redirect to dashboard
 invitations already sent before the seat got full returned 404 after user tried to accept
 
-
+------------------
+NOTIFICATIONS
+----------------
 notification about invitations should redirect to the invitation when clicked
+notifications about additions of pages, paths
+
+
+
+feedback to tester via submission

@@ -6,8 +6,10 @@ use App\Mail\WorkspaceInvitationMail;
 use App\Models\Organization;
 use App\Models\OrganizationInvitation;
 use App\Models\OrganizationMember;
+use App\Models\OrganizationSubscription;
 use App\Models\Project;
 use App\Models\ProjectMember;
+use App\Models\SubscriptionPlan;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Mail;
@@ -61,6 +63,34 @@ class OrganizationMemberTest extends TestCase
         $this->assertDatabaseHas('organization_invitations', [
             'id' => $invitation->id,
             'status' => 'ACCEPTED',
+        ]);
+    }
+
+    public function test_user_can_accept_an_invitation_while_already_belonging_to_another_organization(): void
+    {
+        $firstAdmin = User::factory()->create();
+        $invitee = User::factory()->create(['email' => 'multi-org@example.com']);
+        $secondAdmin = User::factory()->create();
+        $firstOrganization = $this->createOrganization($firstAdmin);
+        OrganizationMember::create([
+            'organization_id' => $firstOrganization->id,
+            'user_id' => $invitee->id,
+            'role' => 'MEMBER',
+        ]);
+        $secondOrganization = $this->createOrganization($secondAdmin);
+        $invitation = $this->createInvitation($secondOrganization, $secondAdmin, $invitee->email);
+
+        $this->actingAs($invitee)
+            ->post(route('organization-invitations.accept', $invitation->token))
+            ->assertRedirect(route('organizations.index'));
+
+        $this->assertDatabaseHas('organization_members', [
+            'organization_id' => $firstOrganization->id,
+            'user_id' => $invitee->id,
+        ]);
+        $this->assertDatabaseHas('organization_members', [
+            'organization_id' => $secondOrganization->id,
+            'user_id' => $invitee->id,
         ]);
     }
 
@@ -469,6 +499,12 @@ class OrganizationMemberTest extends TestCase
             'organization_id' => $organization->id,
             'user_id' => $admin->id,
             'role' => 'ADMIN',
+        ]);
+        OrganizationSubscription::create([
+            'organization_id' => $organization->id,
+            'subscription_plan_id' => SubscriptionPlan::where('slug', 'free')->value('id'),
+            'provider' => 'free',
+            'status' => 'active',
         ]);
 
         return $organization;

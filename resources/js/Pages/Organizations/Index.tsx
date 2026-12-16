@@ -6,23 +6,73 @@ import { Building2, FolderKanban, Plus, Users } from 'lucide-react';
 interface Organization {
     id: number;
     name: string;
+    country: string | null;
     logo?: string | null;
     role: string;
     projects_count: number;
     members_count: number;
+    subscription: {
+        status: string;
+        plan_name: string;
+        project_limit: number;
+        member_limit: number;
+    } | null;
+}
+
+interface SubscriptionPlan {
+    id: number;
+    name: string;
+    description: string | null;
+    project_limit: number;
+    member_limit: number;
+    is_free: boolean;
+    prices: {
+        currency_code: string;
+        currency_symbol: string | null;
+        minor_unit_exponent: number;
+        amount_minor: number;
+        payment_gateway: 'paystack' | 'flutterwave' | 'unsupported';
+        configured: boolean;
+    }[];
+}
+
+interface Country {
+    id: number;
+    name: string;
+    currency_code: string;
+    currency_symbol: string | null;
 }
 
 interface Props {
     organizations: Organization[];
-    canCreateOrganization: boolean;
+    countries: Country[];
+    plans: SubscriptionPlan[];
+    freeOrganizationAvailable: boolean;
 }
 
-export default function Index({ organizations, canCreateOrganization }: Props) {
-    const { data, setData, post, processing, errors } = useForm({
+const formatPrice = (amountMinor: number, currency: string, exponent: number) =>
+    new Intl.NumberFormat(undefined, {
+        style: 'currency',
+        currency,
+        minimumFractionDigits: exponent,
+        maximumFractionDigits: exponent,
+    }).format(amountMinor / (10 ** exponent));
+
+export default function Index({ organizations, countries, plans, freeOrganizationAvailable }: Props) {
+    const { data, setData, post, processing, errors } = useForm<{
+        name: string;
+        logo: string;
+        country_id: number | '';
+        subscription_plan_id: number | '';
+    }>({
         name: '',
         logo: '',
+        country_id: '',
+        subscription_plan_id: plans.find((plan) => plan.is_free && freeOrganizationAvailable)?.id ?? plans[0]?.id ?? '',
     });
-    const organizationLimitError = Object.entries(errors).find(([field]) => field === 'organization')?.[1];
+    const selectedPlan = plans.find((plan) => plan.id === Number(data.subscription_plan_id));
+    const selectedCountry = countries.find((country) => country.id === Number(data.country_id));
+    const selectedPrice = selectedPlan?.prices.find((price) => price.currency_code === selectedCountry?.currency_code);
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
@@ -44,11 +94,6 @@ export default function Index({ organizations, canCreateOrganization }: Props) {
                             Organizations hold projects, teams, and subscriptions.
                         </p>
                     </div>
-                    {!canCreateOrganization && (
-                        <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-200">
-                            Your current plan allows one organization.
-                        </p>
-                    )}
                 </div>
 
                 {organizations.length > 0 ? (
@@ -59,7 +104,9 @@ export default function Index({ organizations, canCreateOrganization }: Props) {
                                 className="rounded-2xl border border-slate-800 bg-slate-900/70 p-6"
                             >
                                 <Link
-                                    href={route('projects.index', { organization_id: organization.id })}
+                                    href={organization.subscription && ['active', 'past_due'].includes(organization.subscription.status)
+                                        ? route('projects.index', { organization_id: organization.id })
+                                        : route('organizations.subscription.show', organization.id)}
                                     className="block rounded-xl transition hover:opacity-90"
                                 >
                                     <div className="flex items-center gap-4">
@@ -73,6 +120,7 @@ export default function Index({ organizations, canCreateOrganization }: Props) {
                                         <div className="min-w-0 flex-1">
                                             <h2 className="truncate text-base font-bold text-white">{organization.name}</h2>
                                             <p className="text-xs uppercase tracking-wide text-indigo-300">{organization.role}</p>
+                                            <p className="text-xs text-slate-400">{organization.country ?? 'Country not set'}</p>
                                         </div>
                                     </div>
                                     <div className="mt-5 flex gap-5 border-t border-slate-800 pt-4 text-xs text-slate-400">
@@ -81,12 +129,30 @@ export default function Index({ organizations, canCreateOrganization }: Props) {
                                     </div>
                                 </Link>
                                 <div className="mt-4 border-t border-slate-800 pt-3">
-                                    <Link
-                                        href={route('organizations.members.index', organization.id)}
-                                        className="text-xs font-semibold text-indigo-300 hover:text-indigo-200"
-                                    >
-                                        Manage organization members
-                                    </Link>
+                                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                        <span className="text-slate-400">
+                                            {organization.subscription?.plan_name ?? 'No plan'} · {organization.projects_count}/
+                                            {organization.subscription?.project_limit ?? 0} projects · {organization.members_count}/
+                                            {organization.subscription?.member_limit ?? 0} members
+                                        </span>
+                                        <span className={organization.subscription?.status === 'expired' ? 'font-semibold text-rose-300' : 'font-semibold text-emerald-300'}>
+                                            {organization.subscription?.status === 'expired' ? 'Subscription expired' : organization.subscription?.status ?? 'Subscription pending'}
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-wrap gap-x-4 gap-y-2">
+                                        <Link
+                                            href={route('organizations.subscription.show', organization.id)}
+                                            className="text-xs font-semibold text-indigo-300 hover:text-indigo-200"
+                                        >
+                                            View subscription and usage
+                                        </Link>
+                                        <Link
+                                            href={route('organizations.members.index', organization.id)}
+                                            className="text-xs font-semibold text-indigo-300 hover:text-indigo-200"
+                                        >
+                                            Manage organization members
+                                        </Link>
+                                    </div>
                                 </div>
                             </div>
                         ))}
@@ -98,12 +164,103 @@ export default function Index({ organizations, canCreateOrganization }: Props) {
                     </div>
                 )}
 
-                {canCreateOrganization && (
-                    <form onSubmit={submit} className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+                <form onSubmit={submit} className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
                         <h2 className="flex items-center gap-2 text-base font-bold text-white">
                             <Plus className="h-5 w-5 text-indigo-400" />
-                            Create organization
+                            Create organization and choose a plan
                         </h2>
+                        <div>
+                            <label htmlFor="organization-country" className="mb-1 block text-xs font-semibold text-slate-300">
+                                Organization country and billing currency
+                            </label>
+                            <select
+                                id="organization-country"
+                                value={data.country_id}
+                                onChange={(event) => {
+                                    const countryId = event.target.value ? Number(event.target.value) : '';
+                                    setData('country_id', countryId);
+                                    const country = countries.find((item) => item.id === Number(countryId));
+                                    const firstAvailablePlan = plans.find((plan) =>
+                                        plan.prices.some((price) =>
+                                            price.currency_code === country?.currency_code
+                                            && price.configured
+                                            && (!plan.is_free || freeOrganizationAvailable),
+                                        ),
+                                    );
+                                    if (firstAvailablePlan) {
+                                        setData('subscription_plan_id', firstAvailablePlan.id);
+                                    }
+                                }}
+                                required
+                                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100"
+                            >
+                                <option value="">Select a country</option>
+                                {countries.map((country) => (
+                                    <option key={country.id} value={country.id}>
+                                        {country.name} ({country.currency_code})
+                                    </option>
+                                ))}
+                            </select>
+                            {errors.country_id && <p className="mt-1 text-xs text-rose-400">{errors.country_id}</p>}
+                            <p className="mt-1 text-xs text-slate-500">
+                                Subscription prices are billed in the selected country’s currency.
+                            </p>
+                        </div>
+                        <div className="grid gap-3 md:grid-cols-3">
+                            {plans.map((plan) => {
+                                const price = plan.prices.find((item) => item.currency_code === selectedCountry?.currency_code);
+                                const disabled = !price?.configured || (plan.is_free && !freeOrganizationAvailable);
+                                const selected = Number(data.subscription_plan_id) === plan.id;
+
+                                return (
+                                    <label
+                                        key={plan.id}
+                                        className={`cursor-pointer rounded-2xl border p-4 transition ${
+                                            selected ? 'border-indigo-500 bg-indigo-500/10' : 'border-slate-700 bg-slate-950/60'
+                                        } ${disabled ? 'opacity-50' : 'hover:border-indigo-500/60'}`}
+                                    >
+                                        <input
+                                            type="radio"
+                                            name="subscription_plan_id"
+                                            value={plan.id}
+                                            checked={selected}
+                                            disabled={disabled}
+                                            onChange={() => setData('subscription_plan_id', plan.id)}
+                                            className="sr-only"
+                                        />
+                                        <div className="flex items-start justify-between gap-2">
+                                            <span className="font-bold text-white">{plan.name}</span>
+                                            <span className="text-xs font-semibold text-indigo-300">
+                                                {plan.is_free
+                                                    ? 'Free'
+                                                    : price
+                                                        ? `${formatPrice(price.amount_minor, price.currency_code, price.minor_unit_exponent)}/mo`
+                                                        : selectedCountry
+                                                            ? 'Unavailable'
+                                                            : 'Choose a country'}
+                                            </span>
+                                        </div>
+                                        <p className="mt-2 text-xs text-slate-400">{plan.description}</p>
+                                        <div className="mt-3 flex flex-wrap gap-3 text-[11px] text-slate-300">
+                                            <span>{plan.project_limit} projects</span>
+                                            <span>{plan.member_limit} organization members</span>
+                                        </div>
+                                        {plan.is_free && !freeOrganizationAvailable && (
+                                            <p className="mt-3 text-[11px] text-amber-300">Already claimed for your account.</p>
+                                        )}
+                                        {selectedCountry && !price && !plan.is_free && (
+                                            <p className="mt-3 text-[11px] text-amber-300">No price is configured for {selectedCountry.currency_code}.</p>
+                                        )}
+                                        {price && !price.configured && !plan.is_free && (
+                                            <p className="mt-3 text-[11px] text-amber-300">
+                                                Add {price.payment_gateway === 'paystack' ? 'PAYSTACK_SECRET_KEY' : 'FLUTTERWAVE_SECRET_KEY'} to the app environment to enable checkout.
+                                            </p>
+                                        )}
+                                    </label>
+                                );
+                            })}
+                        </div>
+                        {errors.subscription_plan_id && <p className="text-xs text-rose-400">{errors.subscription_plan_id}</p>}
                         <div>
                             <label htmlFor="organization-name" className="mb-1 block text-xs font-semibold text-slate-300">Organization name</label>
                             <input
@@ -128,17 +285,19 @@ export default function Index({ organizations, canCreateOrganization }: Props) {
                             />
                             {errors.logo && <p className="mt-1 text-xs text-rose-400">{errors.logo}</p>}
                         </div>
-                        {organizationLimitError && <p className="text-xs text-rose-400">{organizationLimitError}</p>}
                         <button
                             type="submit"
-                            disabled={processing}
+                            disabled={processing
+                                || !selectedCountry
+                                || !selectedPlan
+                                || !selectedPrice?.configured
+                                || (selectedPlan.is_free && !freeOrganizationAvailable)}
                             className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
                         >
                             <Plus className="h-4 w-4" />
-                            {processing ? 'Creating…' : 'Create organization'}
+                            {processing ? 'Continuing…' : selectedPlan?.is_free ? 'Create free organization' : 'Create organization and continue to checkout'}
                         </button>
                     </form>
-                )}
             </div>
         </AuthenticatedLayout>
     );

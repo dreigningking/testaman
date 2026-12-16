@@ -27,6 +27,25 @@ return new class extends Migration
             $table->timestamp('resolved_at')->nullable();
             $table->timestamps();
         });
+
+        Schema::create('issue_attachments', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('issue_id')->constrained('issues')->cascadeOnDelete();
+            $table->string('file_type');
+            $table->string('file_url');
+            $table->string('file_name');
+            $table->integer('file_size');
+            $table->timestamps();
+        });
+        Schema::create('issue_histories', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('issue_id')->constrained('issues')->cascadeOnDelete();
+            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+            $table->string('action');
+            $table->text('old_value')->nullable();
+            $table->text('new_value')->nullable();
+            $table->timestamps();
+        });
     }
 
     /**
@@ -34,6 +53,8 @@ return new class extends Migration
      */
     public function down(): void
     {
+        Schema::dropIfExists('issue_histories');
+        Schema::dropIfExists('issue_attachments');
         Schema::dropIfExists('issues');
     }
 };

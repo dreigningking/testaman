@@ -6,10 +6,12 @@ use App\Mail\WorkspaceInvitationMail;
 use App\Models\ActivityLog;
 use App\Models\Invitation;
 use App\Models\Notification;
+use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\Project;
 use App\Models\ProjectMember;
 use App\Models\User;
+use App\Services\OrganizationSeatService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -43,8 +45,11 @@ class ProjectMemberController extends Controller
         ]);
     }
 
-    public function invite(Request $request, Project $project): RedirectResponse
-    {
+    public function invite(
+        Request $request,
+        Project $project,
+        OrganizationSeatService $seatService,
+    ): RedirectResponse {
         $this->projectAdminOrMember($request, $project, true);
 
         $validated = $request->validate([
@@ -73,13 +78,7 @@ class ProjectMemberController extends Controller
                     ->first()
                 : null;
 
-            if ($existingMember && ! $organizationMembership && $existingMember->organizationMemberships()->exists()) {
-                return redirect()->back()->withErrors([
-                    'email' => 'This user already belongs to another organization.',
-                ]);
-            }
-
-            if (! $organizationMembership && $organization->members()->count() >= config('platform.free_plan.members_per_organization')) {
+            if (! $organizationMembership && $seatService->isFull($organization)) {
                 return redirect()->back()->withErrors([
                     'email' => 'The organization has no available member seats. Upgrade the organization plan to invite this person.',
                 ]);
@@ -87,16 +86,37 @@ class ProjectMemberController extends Controller
         }
 
         $token = Str::random(32);
+        $invitation = DB::transaction(function () use ($project, $request, $email, $validated, $token, $existingMember, $seatService): ?Invitation {
+            if ($project->organization) {
+                $organization = Organization::whereKey($project->organization_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+                $isOrganizationMember = $existingMember
+                    && OrganizationMember::where('organization_id', $organization->id)
+                        ->where('user_id', $existingMember->id)
+                        ->exists();
 
-        $invitation = Invitation::create([
-            'project_id' => $project->id,
-            'email' => $email,
-            'role' => $validated['role'],
-            'invited_by_id' => $request->user()->id,
-            'token' => $token,
-            'status' => 'PENDING',
-            'expires_at' => now()->addDays(7),
-        ]);
+                if (! $isOrganizationMember && $seatService->isFull($organization)) {
+                    return null;
+                }
+            }
+
+            return Invitation::create([
+                'project_id' => $project->id,
+                'email' => $email,
+                'role' => $validated['role'],
+                'invited_by_id' => $request->user()->id,
+                'token' => $token,
+                'status' => 'PENDING',
+                'expires_at' => now()->addDays(7),
+            ]);
+        });
+
+        if (! $invitation) {
+            return redirect()->back()->withErrors([
+                'email' => 'The organization has no available member seats. Upgrade the organization plan to invite this person.',
+            ]);
+        }
 
         Mail::to($email)->send(new WorkspaceInvitationMail(
             $project->name,

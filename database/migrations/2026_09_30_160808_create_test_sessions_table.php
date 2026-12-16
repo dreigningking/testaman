@@ -14,6 +14,7 @@ return new class extends Migration
         Schema::create('test_sessions', function (Blueprint $table) {
             $table->id();
             $table->string('session_code')->unique();
+            $table->foreignId('test_path_id')->nullable()->constrained('test_paths')->nullOnDelete();
             $table->foreignId('project_id')->constrained('projects')->cascadeOnDelete();
             $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
             $table->foreignId('test_profile_id')->constrained('test_profiles')->cascadeOnDelete();

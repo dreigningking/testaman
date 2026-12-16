@@ -20,7 +20,7 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class OrganizationController extends Controller
 {
-    public function index(Request $request): Response
+    public function index(Request $request, BillingGatewayResolver $gatewayResolver): Response
     {
         $memberships = OrganizationMember::with(['organization' => fn ($query) => $query
             ->withCount(['projects', 'members'])
@@ -46,7 +46,9 @@ class OrganizationController extends Controller
                     'subscription' => $subscription ? [
                         'status' => $subscription->status === 'pending'
                             ? 'pending'
-                            : ($subscription->isEntitled() ? $subscription->status : 'expired'),
+                            : ($organization->hasActiveSubscription()
+                                ? $subscription->status
+                                : ($organization->isInSubscriptionRecovery() ? 'recovery_required' : 'expired')),
                         'plan_name' => $subscription->plan->name,
                         'project_limit' => $subscription->plan->project_limit,
                         'member_limit' => $subscription->plan->member_limit,
@@ -84,6 +86,10 @@ class OrganizationController extends Controller
                         'minor_unit_exponent' => $price->currency->minor_unit_exponent,
                         'amount_minor' => $price->amount_minor,
                         'payment_gateway' => $price->currency->payment_gateway,
+                        'auto_renew_supported' => ! $plan->is_free
+                            && $gatewayResolver
+                                ->forCurrency($price->currency)
+                                ->supportsAutomaticRenewalCurrency($price->currency->currency_code),
                         'configured' => $plan->is_free || filled(
                             config("services.{$price->currency->payment_gateway}.secret"),
                         ),
@@ -100,6 +106,7 @@ class OrganizationController extends Controller
             'logo' => ['nullable', 'url', 'max:2048'],
             'country_id' => ['required', 'integer', 'exists:countries,id'],
             'subscription_plan_id' => ['required', 'integer', 'exists:subscription_plans,id'],
+            'auto_renew' => ['sometimes', 'boolean'],
         ]);
         $country = Country::query()
             ->with('billingCurrency')
@@ -134,7 +141,15 @@ class OrganizationController extends Controller
             ]);
         }
 
-        [$organization, $subscription] = DB::transaction(function () use ($request, $validated, $plan, $country, $price): array {
+        $autoRenew = ! $plan->is_free && (bool) ($validated['auto_renew'] ?? false);
+        $gateway = $gatewayResolver->forCurrency($country->billingCurrency);
+        if ($autoRenew && ! $gateway->supportsAutomaticRenewalCurrency($country->billingCurrency->currency_code)) {
+            return back()->withErrors([
+                'auto_renew' => 'Automatic renewal is not available in this billing currency.',
+            ]);
+        }
+
+        [$organization, $subscription] = DB::transaction(function () use ($request, $validated, $plan, $country, $price, $autoRenew): array {
             $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
             if ($plan->is_free && $user->free_organization_claimed_at !== null) {
                 return [null, null];
@@ -162,6 +177,8 @@ class OrganizationController extends Controller
                 'status' => $plan->is_free ? 'active' : 'pending',
                 'current_period_start' => $plan->is_free ? now() : null,
                 'auto_renew' => false,
+                'billing_email' => $autoRenew ? $request->user()->email : null,
+                'auto_renew_consent_at' => $autoRenew ? now() : null,
             ]);
 
             if ($plan->is_free) {
@@ -179,7 +196,6 @@ class OrganizationController extends Controller
 
         if (! $plan->is_free) {
             try {
-                $gateway = $gatewayResolver->forCurrency($country->billingCurrency);
                 $checkoutUrl = $gateway->createCheckoutSession(
                     $organization,
                     $subscription->load('plan'),

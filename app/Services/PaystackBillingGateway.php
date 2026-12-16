@@ -7,7 +7,6 @@ use App\Models\Organization;
 use App\Models\OrganizationSubscription;
 use App\Models\SubscriptionPlanPrice;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use RuntimeException;
@@ -32,21 +31,25 @@ class PaystackBillingGateway implements BillingGateway
         }
 
         $currencyCode = $price->currency->currency_code;
-        $providerPlanId = $this->ensureProviderPlan($price);
         $reference = "orgsub_{$subscription->id}_{$subscription->checkout_attempt}";
-        $response = $this->request()->post('/transaction/initialize', [
+        $payload = [
             'email' => $billingEmail,
-            'amount' => $price->amount_minor,
+            'amount' => $subscription->amount_minor ?? $price->amount_minor,
             'currency' => $currencyCode,
-            'plan' => $providerPlanId,
             'reference' => $reference,
-            'callback_url' => route('organizations.subscription.show', $organization->id).'?checkout=success',
+            'callback_url' => route('organizations.subscription.show', $organization->id).'?checkout=return',
             'metadata' => [
                 'organization_id' => $organization->id,
                 'organization_subscription_id' => $subscription->id,
                 'subscription_plan_price_id' => $price->id,
             ],
-        ])->throw()->json();
+        ];
+
+        if ($subscription->auto_renew_consent_at !== null) {
+            $payload['channels'] = ['card'];
+        }
+
+        $response = $this->request()->post('/transaction/initialize', $payload)->throw()->json();
 
         $checkoutUrl = data_get($response, 'data.authorization_url');
         $checkoutReference = data_get($response, 'data.reference');
@@ -61,6 +64,69 @@ class PaystackBillingGateway implements BillingGateway
         ]);
 
         return $checkoutUrl;
+    }
+
+    public function chargeRenewal(OrganizationSubscription $subscription): ?string
+    {
+        if (! is_string($subscription->provider_authorization_code)
+            || $subscription->provider_authorization_code === ''
+            || ! is_string($subscription->billing_email)
+            || $subscription->billing_email === ''
+            || ! is_string($subscription->checkout_reference)
+            || ! is_numeric($subscription->amount_minor)
+            || ! is_string($subscription->currency_code)) {
+            throw new RuntimeException('The Paystack renewal is missing its reusable authorization or billing details.');
+        }
+
+        if (! $this->supportsAutomaticRenewalCurrency($subscription->currency_code)) {
+            throw new RuntimeException('Paystack does not support automatic renewal charges in this currency.');
+        }
+
+        $response = $this->request()->post('/transaction/charge_authorization', [
+            'email' => $subscription->billing_email,
+            'amount' => $subscription->amount_minor,
+            'authorization_code' => $subscription->provider_authorization_code,
+            'reference' => $subscription->checkout_reference,
+            'currency' => $subscription->currency_code,
+        ])->throw()->json();
+        $transaction = data_get($response, 'data');
+
+        if (data_get($response, 'status') !== true
+            || ! is_array($transaction)
+            || ($transaction['reference'] ?? null) !== $subscription->checkout_reference) {
+            throw new RuntimeException('Paystack did not accept the automatic renewal charge.');
+        }
+
+        $transactionId = $transaction['id'] ?? null;
+
+        return is_scalar($transactionId) ? (string) $transactionId : null;
+    }
+
+    public function supportsAutomaticRenewalCurrency(string $currencyCode): bool
+    {
+        return in_array(strtoupper($currencyCode), ['GHS', 'KES', 'NGN', 'USD', 'ZAR'], true);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function verifyTransaction(string $reference): array
+    {
+        $response = $this->request()
+            ->get('/transaction/verify/'.rawurlencode($reference))
+            ->throw()
+            ->json();
+        $transaction = data_get($response, 'data');
+
+        if (data_get($response, 'status') !== true || ! is_array($transaction)) {
+            throw new RuntimeException('Paystack did not return valid transaction verification data.');
+        }
+
+        if (($transaction['reference'] ?? null) !== $reference) {
+            throw new RuntimeException('Paystack returned a transaction that does not match the requested reference.');
+        }
+
+        return $transaction;
     }
 
     public function setAutoRenew(OrganizationSubscription $subscription, bool $autoRenew): void
@@ -158,10 +224,17 @@ class PaystackBillingGateway implements BillingGateway
             'checkout_reference' => is_string($data['reference'] ?? null) ? $data['reference'] : null,
             'provider_subscription_id' => is_string($providerSubscriptionId) ? $providerSubscriptionId : null,
             'provider_customer_id' => data_get($data, 'customer.customer_code'),
+            'billing_email' => is_string(data_get($data, 'customer.email'))
+                ? data_get($data, 'customer.email')
+                : null,
+            'provider_authorization_code' => is_string(data_get($data, 'authorization.authorization_code'))
+                ? data_get($data, 'authorization.authorization_code')
+                : null,
+            'provider_authorization_reusable' => data_get($data, 'authorization.reusable') === true,
             'provider_management_token' => data_get($data, 'email_token'),
             'provider_plan_id' => is_string($providerPlanId) ? $providerPlanId : null,
             'status' => $status,
-            'period_start' => null,
+            'period_start' => $this->timestamp($data['paid_at'] ?? null),
             'period_end' => $periodEnd,
             'auto_renew' => $autoRenew,
             'cancel_at_period_end' => $autoRenew === null ? null : ! $autoRenew,
@@ -194,32 +267,5 @@ class PaystackBillingGateway implements BillingGateway
             ->asJson()
             ->connectTimeout(5)
             ->timeout(15);
-    }
-
-    private function ensureProviderPlan(SubscriptionPlanPrice $price): string
-    {
-        return Cache::lock('paystack-plan-'.$price->getKey(), 30)->block(20, function () use ($price): string {
-            $price->refresh();
-            if (is_string($price->provider_plan_id) && $price->provider_plan_id !== '') {
-                return $price->provider_plan_id;
-            }
-
-            $price->loadMissing(['plan', 'currency']);
-            $response = $this->request()->post('/plan', [
-                'name' => $price->plan->name.' monthly - '.$price->currency->currency_code,
-                'interval' => 'monthly',
-                'amount' => $price->amount_minor,
-                'currency' => $price->currency->currency_code,
-            ])->throw()->json();
-
-            $planCode = data_get($response, 'data.plan_code');
-            if (! is_string($planCode) || $planCode === '') {
-                throw new RuntimeException('Paystack did not return a valid recurring plan code.');
-            }
-
-            $price->update(['provider_plan_id' => $planCode]);
-
-            return $planCode;
-        });
     }
 }

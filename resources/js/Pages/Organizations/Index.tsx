@@ -32,6 +32,7 @@ interface SubscriptionPlan {
         minor_unit_exponent: number;
         amount_minor: number;
         payment_gateway: 'paystack' | 'flutterwave' | 'unsupported';
+        auto_renew_supported: boolean;
         configured: boolean;
     }[];
 }
@@ -64,11 +65,13 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
         logo: string;
         country_id: number | '';
         subscription_plan_id: number | '';
+        auto_renew: boolean;
     }>({
         name: '',
         logo: '',
         country_id: '',
         subscription_plan_id: plans.find((plan) => plan.is_free && freeOrganizationAvailable)?.id ?? plans[0]?.id ?? '',
+        auto_renew: true,
     });
     const selectedPlan = plans.find((plan) => plan.id === Number(data.subscription_plan_id));
     const selectedCountry = countries.find((country) => country.id === Number(data.country_id));
@@ -135,8 +138,14 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                             {organization.subscription?.project_limit ?? 0} projects · {organization.members_count}/
                                             {organization.subscription?.member_limit ?? 0} members
                                         </span>
-                                        <span className={organization.subscription?.status === 'expired' ? 'font-semibold text-rose-300' : 'font-semibold text-emerald-300'}>
-                                            {organization.subscription?.status === 'expired' ? 'Subscription expired' : organization.subscription?.status ?? 'Subscription pending'}
+                                        <span className={organization.subscription?.status === 'expired' || organization.subscription?.status === 'recovery_required'
+                                            ? 'font-semibold text-amber-300'
+                                            : 'font-semibold text-emerald-300'}>
+                                            {organization.subscription?.status === 'recovery_required'
+                                                ? 'Free plan recovery required'
+                                                : organization.subscription?.status === 'expired'
+                                                    ? 'Subscription expired'
+                                                    : organization.subscription?.status ?? 'Subscription pending'}
                                         </span>
                                     </div>
                                     <div className="flex flex-wrap gap-x-4 gap-y-2">
@@ -189,6 +198,10 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                     );
                                     if (firstAvailablePlan) {
                                         setData('subscription_plan_id', firstAvailablePlan.id);
+                                        const price = firstAvailablePlan.prices.find(
+                                            (item) => item.currency_code === country?.currency_code,
+                                        );
+                                        setData('auto_renew', Boolean(!firstAvailablePlan.is_free && price?.auto_renew_supported));
                                     }
                                 }}
                                 required
@@ -225,7 +238,10 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                             value={plan.id}
                                             checked={selected}
                                             disabled={disabled}
-                                            onChange={() => setData('subscription_plan_id', plan.id)}
+                                            onChange={() => {
+                                                setData('subscription_plan_id', plan.id);
+                                                setData('auto_renew', Boolean(!plan.is_free && price?.auto_renew_supported));
+                                            }}
                                             className="sr-only"
                                         />
                                         <div className="flex items-start justify-between gap-2">
@@ -261,6 +277,26 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                             })}
                         </div>
                         {errors.subscription_plan_id && <p className="text-xs text-rose-400">{errors.subscription_plan_id}</p>}
+                        {selectedPlan && !selectedPlan.is_free && selectedPrice?.auto_renew_supported && (
+                            <label className="flex items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4 text-sm text-slate-300">
+                                <input
+                                    type="checkbox"
+                                    checked={data.auto_renew}
+                                    onChange={(event) => setData('auto_renew', event.target.checked)}
+                                    className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+                                />
+                                <span>
+                                    <span className="block font-semibold text-white">Automatically renew this subscription</span>
+                                    If the payment provider returns a reusable card authorization, we’ll charge it when this subscription is due.
+                                </span>
+                            </label>
+                        )}
+                        {selectedPlan && !selectedPlan.is_free && selectedPrice && !selectedPrice.auto_renew_supported && (
+                            <p className="text-xs text-slate-400">
+                                Automatic renewal is unavailable for this payment provider and currency.
+                            </p>
+                        )}
+                        {errors.auto_renew && <p className="text-xs text-rose-400">{errors.auto_renew}</p>}
                         <div>
                             <label htmlFor="organization-name" className="mb-1 block text-xs font-semibold text-slate-300">Organization name</label>
                             <input

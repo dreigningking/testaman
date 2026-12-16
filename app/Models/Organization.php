@@ -36,6 +36,11 @@ class Organization extends Model
         return $this->hasMany(OrganizationMember::class);
     }
 
+    public function billingManagers(): HasMany
+    {
+        return $this->members()->whereIn('role', ['ADMIN', 'FINANCE_MANAGER']);
+    }
+
     public function invitations(): HasMany
     {
         return $this->hasMany(OrganizationInvitation::class);
@@ -79,6 +84,41 @@ class Organization extends Model
 
     public function hasActiveSubscription(): bool
     {
-        return $this->currentSubscription?->isEntitled() ?? false;
+        $subscription = $this->currentSubscription()
+            ->with('plan')
+            ->first();
+
+        if (! $subscription?->isEntitled()) {
+            return false;
+        }
+
+        return ! $subscription->plan->is_free || ! $this->exceedsPlanLimits($subscription->plan);
+    }
+
+    public function isInSubscriptionRecovery(): bool
+    {
+        $subscription = $this->currentSubscription()
+            ->with('plan')
+            ->first();
+
+        if ($subscription) {
+            if ($subscription->plan->is_free) {
+                return $this->exceedsPlanLimits($subscription->plan);
+            }
+
+            return ! $subscription->isEntitled();
+        }
+
+        $latestSubscription = $this->latestSubscription()->with('plan')->first();
+
+        return $latestSubscription !== null
+            && $latestSubscription->provider !== 'free'
+            && in_array($latestSubscription->status, ['expired', 'cancelled'], true);
+    }
+
+    private function exceedsPlanLimits(SubscriptionPlan $plan): bool
+    {
+        return $this->projects()->count() > $plan->project_limit
+            || $this->members()->count() > $plan->member_limit;
     }
 }

@@ -14,6 +14,10 @@ interface BillingGateway
         string $billingEmail,
     ): string;
 
+    public function chargeRenewal(OrganizationSubscription $subscription): ?string;
+
+    public function supportsAutomaticRenewalCurrency(string $currencyCode): bool;
+
     public function setAutoRenew(OrganizationSubscription $subscription, bool $autoRenew): void;
 
     public function changeSubscriptionPlan(

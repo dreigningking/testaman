@@ -8,7 +8,7 @@ use App\Models\Organization;
 use App\Models\OrganizationSubscription;
 use App\Models\SubscriptionPlanPrice;
 use Illuminate\Http\Client\PendingRequest;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
 use RuntimeException;
@@ -33,24 +33,29 @@ class FlutterwaveBillingGateway implements BillingGateway
         }
 
         $currency = $price->currency;
-        $providerPlanId = $this->ensureProviderPlan($price);
+        $amountMinor = $subscription->amount_minor ?? $price->amount_minor;
         $reference = "orgsub_{$subscription->id}_{$subscription->checkout_attempt}";
-        $response = $this->request()->post('/payments', [
+        $payload = [
             'tx_ref' => $reference,
-            'amount' => $this->majorAmount($price->amount_minor, $currency->minor_unit_exponent),
+            'amount' => $this->majorAmount($amountMinor, $currency->minor_unit_exponent),
             'currency' => $currency->currency_code,
-            'redirect_url' => route('organizations.subscription.show', $organization->id).'?checkout=success',
+            'redirect_url' => route('organizations.subscription.show', $organization->id).'?checkout=return',
             'customer' => [
                 'email' => $billingEmail,
                 'name' => $organization->name,
             ],
-            'payment_plan' => ctype_digit($providerPlanId) ? (int) $providerPlanId : $providerPlanId,
             'meta' => [
                 'organization_id' => $organization->id,
                 'organization_subscription_id' => $subscription->id,
                 'subscription_plan_price_id' => $price->id,
             ],
-        ])->throw()->json();
+        ];
+
+        if ($subscription->auto_renew_consent_at !== null) {
+            $payload['payment_options'] = 'card';
+        }
+
+        $response = $this->request()->post('/payments', $payload)->throw()->json();
 
         $checkoutUrl = data_get($response, 'data.link');
         if (! is_string($checkoutUrl)) {
@@ -64,6 +69,137 @@ class FlutterwaveBillingGateway implements BillingGateway
         ]);
 
         return $checkoutUrl;
+    }
+
+    public function chargeRenewal(OrganizationSubscription $subscription): ?string
+    {
+        if (! is_string($subscription->provider_authorization_code)
+            || $subscription->provider_authorization_code === ''
+            || ! is_string($subscription->billing_email)
+            || $subscription->billing_email === ''
+            || ! is_string($subscription->checkout_reference)
+            || $subscription->checkout_reference === ''
+            || ! is_numeric($subscription->amount_minor)
+            || ! is_string($subscription->currency_code)) {
+            throw new RuntimeException('The Flutterwave renewal is missing its reusable token or billing details.');
+        }
+
+        $subscription->loadMissing('organization.country');
+        $countryCode = $subscription->organization?->country?->code;
+        if (! is_string($countryCode) || $countryCode === '') {
+            throw new RuntimeException('The Flutterwave renewal is missing its billing country.');
+        }
+
+        $currency = Currency::query()
+            ->where('currency_code', strtoupper($subscription->currency_code))
+            ->first();
+        if (! $currency) {
+            throw new RuntimeException('The Flutterwave renewal currency is not configured.');
+        }
+
+        $response = $this->request()->post('/tokenized-charges', [
+            'token' => $subscription->provider_authorization_code,
+            'currency' => strtoupper($subscription->currency_code),
+            'country' => $countryCode,
+            'amount' => $this->majorAmount((int) $subscription->amount_minor, $currency->minor_unit_exponent),
+            'email' => $subscription->billing_email,
+            'tx_ref' => $subscription->checkout_reference,
+            'narration' => 'Organization subscription renewal',
+        ])->throw()->json();
+        $transaction = data_get($response, 'data');
+
+        if (data_get($response, 'status') !== 'success'
+            || ! is_array($transaction)
+            || ($transaction['tx_ref'] ?? null) !== $subscription->checkout_reference) {
+            throw new RuntimeException('Flutterwave did not accept the automatic renewal charge.');
+        }
+
+        $transactionId = $transaction['id'] ?? null;
+
+        return is_scalar($transactionId) ? (string) $transactionId : null;
+    }
+
+    public function supportsAutomaticRenewalCurrency(string $currencyCode): bool
+    {
+        return in_array(strtoupper($currencyCode), [
+            'CAD',
+            'COP',
+            'EGP',
+            'EUR',
+            'GBP',
+            'INR',
+            'RWF',
+            'SLL',
+            'TZS',
+            'UGX',
+            'XAF',
+            'ZMW',
+        ], true);
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function verifyTransaction(
+        string $reference,
+        ?string $transactionId = null,
+        ?Carbon $checkoutStartedAt = null,
+    ): ?array {
+        if ($transactionId === null) {
+            $response = $this->request()
+                ->get('/transactions', [
+                    'from' => ($checkoutStartedAt ?? now())->copy()->subDay()->toDateString(),
+                    'to' => now()->addDay()->toDateString(),
+                    'tx_ref' => $reference,
+                ])
+                ->throw()
+                ->json();
+            $transactions = data_get($response, 'data');
+
+            if (data_get($response, 'status') !== 'success' || ! is_array($transactions)) {
+                throw new RuntimeException('Flutterwave did not return valid transaction search data.');
+            }
+
+            $matches = array_values(array_filter(
+                $transactions,
+                fn (mixed $transaction): bool => is_array($transaction)
+                    && ($transaction['tx_ref'] ?? null) === $reference,
+            ));
+
+            if ($matches === []) {
+                return null;
+            }
+
+            if (count($matches) !== 1) {
+                throw new RuntimeException('Flutterwave returned multiple transactions for the checkout reference.');
+            }
+
+            $transactionId = is_scalar($matches[0]['id'] ?? null)
+                ? (string) $matches[0]['id']
+                : null;
+        }
+
+        if (! is_string($transactionId) || ! ctype_digit($transactionId)) {
+            throw new RuntimeException('Flutterwave did not return a valid transaction identifier.');
+        }
+
+        $response = $this->request()
+            ->get('/transactions/'.rawurlencode($transactionId).'/verify')
+            ->throw()
+            ->json();
+        $transaction = data_get($response, 'data');
+
+        if (data_get($response, 'status') !== 'success' || ! is_array($transaction)) {
+            throw new RuntimeException('Flutterwave did not return valid transaction verification data.');
+        }
+
+        if (($transaction['tx_ref'] ?? null) !== $reference
+            || ! is_scalar($transaction['id'] ?? null)
+            || (string) $transaction['id'] !== $transactionId) {
+            throw new RuntimeException('Flutterwave returned a transaction that does not match the requested checkout.');
+        }
+
+        return $transaction;
     }
 
     public function setAutoRenew(OrganizationSubscription $subscription, bool $autoRenew): void
@@ -152,6 +288,13 @@ class FlutterwaveBillingGateway implements BillingGateway
             'provider_customer_id' => is_scalar(data_get($data, 'customer.id'))
                 ? (string) data_get($data, 'customer.id')
                 : null,
+            'billing_email' => is_string(data_get($data, 'customer.email'))
+                ? data_get($data, 'customer.email')
+                : null,
+            'provider_authorization_code' => is_string(data_get($data, 'card.token'))
+                ? data_get($data, 'card.token')
+                : null,
+            'provider_authorization_reusable' => is_string(data_get($data, 'card.token')),
             'provider_management_token' => null,
             'provider_plan_id' => is_scalar($data['payment_plan'] ?? null)
                 ? (string) $data['payment_plan']
@@ -229,36 +372,5 @@ class FlutterwaveBillingGateway implements BillingGateway
             ->asJson()
             ->connectTimeout(5)
             ->timeout(15);
-    }
-
-    private function ensureProviderPlan(SubscriptionPlanPrice $price): string
-    {
-        return Cache::lock('flutterwave-plan-'.$price->getKey(), 30)->block(20, function () use ($price): string {
-            $price->refresh();
-            if (is_string($price->provider_plan_id) && $price->provider_plan_id !== '') {
-                return $price->provider_plan_id;
-            }
-
-            $price->loadMissing(['plan', 'currency']);
-            $response = $this->request()->post('/payment-plans', [
-                'name' => $price->plan->name.' monthly - '.$price->currency->currency_code,
-                'interval' => 'monthly',
-                'amount' => $this->majorAmount(
-                    $price->amount_minor,
-                    $price->currency->minor_unit_exponent,
-                ),
-                'currency' => $price->currency->currency_code,
-            ])->throw()->json();
-
-            $providerPlanId = data_get($response, 'data.id');
-            if (! is_scalar($providerPlanId) || (string) $providerPlanId === '') {
-                throw new RuntimeException('Flutterwave did not return a valid payment plan identifier.');
-            }
-
-            $providerPlanId = (string) $providerPlanId;
-            $price->update(['provider_plan_id' => $providerPlanId]);
-
-            return $providerPlanId;
-        });
     }
 }

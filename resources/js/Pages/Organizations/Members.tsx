@@ -26,11 +26,12 @@ interface Props {
     members: Member[];
     invitations: Invitation[];
     userRole: OrganizationRole;
+    recoveryMode: boolean;
 }
 
 const roles: OrganizationRole[] = ['ADMIN', 'PROJECT_MANAGER', 'FINANCE_MANAGER', 'MEMBER'];
 
-export default function Members({ organization, members, invitations, userRole }: Props) {
+export default function Members({ organization, members, invitations, userRole, recoveryMode }: Props) {
     const { data, setData, post, processing, errors, reset } = useForm<{
         email: string;
         role: OrganizationRole;
@@ -58,7 +59,13 @@ export default function Members({ organization, members, invitations, userRole }
                     </div>
                 </header>
 
-                {userRole === 'ADMIN' && (
+                {recoveryMode && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+                        Subscription access is restricted. You can remove organization members to return to the Free plan limits; inviting members and changing roles are unavailable until access is restored.
+                    </div>
+                )}
+
+                {userRole === 'ADMIN' && !recoveryMode && (
                     <form onSubmit={submitInvite} className="flex flex-col gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-5 sm:flex-row sm:items-end">
                         <div className="flex-1">
                             <label htmlFor="organization-invite-email" className="mb-1 block text-xs font-semibold text-slate-300">Email address</label>
@@ -108,18 +115,20 @@ export default function Members({ organization, members, invitations, userRole }
                                 </div>
                                 {userRole === 'ADMIN' && member.user_id !== organization.created_by_id ? (
                                     <div className="flex items-center gap-2">
-                                        <select
-                                            aria-label={`Role for ${member.user.name}`}
-                                            value={member.role}
-                                            onChange={(event) => router.patch(
-                                                route('organizations.members.role', [organization.id, member.id]),
-                                                { role: event.target.value },
-                                                { preserveScroll: true },
-                                            )}
-                                            className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200"
-                                        >
-                                            {roles.map((role) => <option key={role} value={role}>{role.replace('_', ' ')}</option>)}
-                                        </select>
+                                        {!recoveryMode && (
+                                            <select
+                                                aria-label={`Role for ${member.user.name}`}
+                                                value={member.role}
+                                                onChange={(event) => router.patch(
+                                                    route('organizations.members.role', [organization.id, member.id]),
+                                                    { role: event.target.value },
+                                                    { preserveScroll: true },
+                                                )}
+                                                className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-xs text-slate-200"
+                                            >
+                                                {roles.map((role) => <option key={role} value={role}>{role.replace('_', ' ')}</option>)}
+                                            </select>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={() => {

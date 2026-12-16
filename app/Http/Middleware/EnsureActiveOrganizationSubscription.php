@@ -12,6 +12,7 @@ use App\Models\TestProfile;
 use App\Models\TestSession;
 use App\Models\TestSubmission;
 use App\Models\TestSubmissionAttachment;
+use App\Services\SubscriptionExpiryService;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -19,10 +20,29 @@ use Symfony\Component\HttpFoundation\Response;
 
 class EnsureActiveOrganizationSubscription
 {
+    public function __construct(
+        private readonly SubscriptionExpiryService $expiryService,
+    ) {}
+
     public function handle(Request $request, Closure $next): Response
     {
         $organization = $this->organizationForRoute($request);
-        if (! $organization || $organization->hasActiveSubscription()) {
+        if (! $organization) {
+            return $next($request);
+        }
+
+        $this->expiryService->synchronizeOrganization($organization);
+
+        if ($organization->hasActiveSubscription()) {
+            return $next($request);
+        }
+
+        if ($organization->isInSubscriptionRecovery()
+            && in_array($request->route()?->getName(), [
+                'organizations.members.index',
+                'organizations.members.destroy',
+                'projects.destroy',
+            ], true)) {
             return $next($request);
         }
 

@@ -6,12 +6,21 @@ use App\Models\Organization;
 use App\Models\OrganizationBillingCustomer;
 use App\Models\OrganizationSubscription;
 use App\Models\SubscriptionPlanPrice;
+use App\Notifications\OrganizationSubscriptionPaymentAfterExpiry;
+use App\Notifications\OrganizationSubscriptionRenewed;
+use App\Notifications\OrganizationSubscriptionUpgraded;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use RuntimeException;
 
 class SubscriptionWebhookProcessor
 {
+    public function __construct(
+        private readonly BillingGatewayResolver $gatewayResolver,
+    ) {}
+
     /**
      * @param  array<string, mixed>  $event
      */
@@ -21,7 +30,19 @@ class SubscriptionWebhookProcessor
             throw new RuntimeException('The billing provider returned an event without a valid identifier or type.');
         }
 
-        DB::transaction(function () use ($provider, $event): void {
+        $renewedSubscriptionId = null;
+        $upgradedSubscriptionId = null;
+        $latePaymentSubscriptionId = null;
+        $previousPlanName = null;
+
+        DB::transaction(function () use (
+            $provider,
+            $event,
+            &$renewedSubscriptionId,
+            &$upgradedSubscriptionId,
+            &$latePaymentSubscriptionId,
+            &$previousPlanName,
+        ): void {
             $now = now();
             $inserted = DB::table('payment_webhook_events')->insertOrIgnore([
                 'provider' => $provider,
@@ -47,6 +68,23 @@ class SubscriptionWebhookProcessor
                 ->firstOrFail();
 
             $this->assertPaymentMatchesSubscription($subscription, $event);
+            $upgradeSource = null;
+            if ($subscription->upgrade_from_subscription_id !== null
+                && ($event['status'] ?? null) === 'active') {
+                $upgradeSource = OrganizationSubscription::query()
+                    ->with('plan')
+                    ->whereKey($subscription->upgrade_from_subscription_id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                if ($upgradeSource->organization_id !== $subscription->organization_id
+                    || $upgradeSource->plan->slug !== 'starter'
+                    || $subscription->plan()->value('slug') !== 'growth') {
+                    throw new RuntimeException('The confirmed subscription upgrade does not match the eligible plan change.');
+                }
+
+                $previousPlanName = $upgradeSource->plan->name;
+            }
 
             $price = $this->findPrice($provider, $event['provider_plan_id'] ?? null);
             $changes = [
@@ -70,6 +108,46 @@ class SubscriptionWebhookProcessor
                     default => $subscription->expired_at,
                 },
             ];
+            $renewalReference = $event['checkout_reference'] ?? null;
+            $isExistingSubscriptionRenewal = $subscription->renewal_for_subscription_id === null
+                && $subscription->status === 'active'
+                && ($event['status'] ?? null) === 'active'
+                && $subscription->current_period_end !== null
+                && $changes['current_period_end'] !== null
+                && $changes['current_period_end']->gt($subscription->current_period_end)
+                && is_string($renewalReference)
+                && $renewalReference !== $subscription->last_renewal_reference;
+
+            $authorizationCode = $event['provider_authorization_code'] ?? null;
+            $authorizationIsReusable = ($event['provider_authorization_reusable'] ?? false) === true;
+            if ($subscription->auto_renew_consent_at !== null
+                && $authorizationIsReusable
+                && is_string($authorizationCode)
+                && $authorizationCode !== '') {
+                $changes['provider_authorization_code'] = $authorizationCode;
+                $changes['billing_email'] = is_string($event['billing_email'] ?? null)
+                    ? $event['billing_email']
+                    : $subscription->billing_email;
+            }
+
+            $storedAuthorizationCode = $changes['provider_authorization_code']
+                ?? $subscription->provider_authorization_code;
+            $hasReusableAuthorization = is_string($storedAuthorizationCode)
+                && $storedAuthorizationCode !== ''
+                && $subscription->auto_renew_consent_at !== null
+                && $this->gatewayResolver
+                    ->forProvider($provider)
+                    ->supportsAutomaticRenewalCurrency(
+                        (string) ($changes['currency_code'] ?? $subscription->currency_code),
+                    );
+
+            if (($event['status'] ?? null) === 'active'
+                && $subscription->status === 'pending'
+                && $subscription->auto_renew_consent_at !== null) {
+                $changes['auto_renew'] = $hasReusableAuthorization;
+            } elseif (($changes['auto_renew'] ?? false) === true && ! $hasReusableAuthorization) {
+                $changes['auto_renew'] = false;
+            }
 
             if (is_string($event['provider_subscription_id'] ?? null)) {
                 $changes['provider_subscription_id'] = $event['provider_subscription_id'];
@@ -86,13 +164,54 @@ class SubscriptionWebhookProcessor
                 $changes['amount_minor'] = $price->amount_minor;
             }
 
-            if (($event['status'] ?? null) === 'active' && ! $changes['current_period_end']) {
+            $latePayment = false;
+            if (($event['status'] ?? null) === 'active' && $upgradeSource) {
+                $periodEnd = $upgradeSource->current_period_end;
+                if (! $periodEnd || ! $periodEnd->isFuture()) {
+                    $latePayment = true;
+                    $changes['status'] = 'expired';
+                    $changes['auto_renew'] = false;
+                    $changes['current_period_start'] = $upgradeSource->current_period_start;
+                    $changes['current_period_end'] = $periodEnd;
+                    $changes['expired_at'] = $periodEnd ?? now();
+                } else {
+                    $changes['amount_minor'] = $subscription->price?->amount_minor
+                        ?? $subscription->amount_minor;
+                    $changes['current_period_start'] = $upgradeSource->current_period_start;
+                    $changes['current_period_end'] = $periodEnd;
+                }
+            } elseif (($event['status'] ?? null) === 'active'
+                && $subscription->renewal_for_subscription_id !== null) {
+                $renewalSource = OrganizationSubscription::query()
+                    ->whereKey($subscription->renewal_for_subscription_id)
+                    ->lockForUpdate()
+                    ->first();
+                $periodAnchor = $renewalSource?->current_period_end;
+                $isScheduledAutoRenewal = str_starts_with($subscription->checkout_reference ?? '', 'orgrenew_');
+                $paymentAt = $this->timestamp($event['period_start'] ?? null);
+
+                if ($isScheduledAutoRenewal
+                    && (! $periodAnchor || ! $paymentAt || ! $paymentAt->lt($periodAnchor))) {
+                    $latePayment = true;
+                    $changes['status'] = 'expired';
+                    $changes['auto_renew'] = false;
+                    $changes['current_period_start'] = $renewalSource?->current_period_start;
+                    $changes['current_period_end'] = $periodAnchor;
+                    $changes['expired_at'] = $periodAnchor ?? now();
+                } else {
+                    $periodStart = $isScheduledAutoRenewal
+                        ? $periodAnchor
+                        : ($periodAnchor && $periodAnchor->isFuture() ? $periodAnchor : now());
+                    $changes['current_period_start'] = $periodStart;
+                    $changes['current_period_end'] = $periodStart->copy()->addMonthNoOverflow();
+                }
+            } elseif (($event['status'] ?? null) === 'active' && ! $changes['current_period_end']) {
                 $periodStart = $changes['current_period_start'] ?? now();
                 $changes['current_period_start'] = $periodStart;
                 $changes['current_period_end'] = $periodStart->copy()->addMonthNoOverflow();
             }
 
-            if (in_array($event['status'] ?? null, ['active', 'past_due'], true)) {
+            if (in_array($changes['status'], ['active', 'past_due'], true)) {
                 $organization->subscriptions()
                     ->where('id', '!=', $subscription->id)
                     ->whereIn('status', ['active', 'past_due', 'pending'])
@@ -103,7 +222,36 @@ class SubscriptionWebhookProcessor
                     ]);
             }
 
+            if (($changes['status'] ?? null) === 'active'
+                && $subscription->renewal_for_subscription_id !== null
+                && $subscription->renewal_notice_sent_at === null) {
+                $changes['renewal_notice_sent_at'] = now();
+                $renewedSubscriptionId = $subscription->id;
+            }
+
+            if ($isExistingSubscriptionRenewal) {
+                $changes['last_renewal_reference'] = $renewalReference;
+                $renewedSubscriptionId = $subscription->id;
+            }
+
+            if ($upgradeSource && ($changes['status'] ?? null) === 'active') {
+                $upgradedSubscriptionId = $subscription->id;
+            }
+
             $subscription->update($changes);
+            if ($latePayment) {
+                $latePaymentSubscriptionId = $subscription->id;
+                Log::warning('A subscription payment was confirmed after its billing period ended and was not activated.', [
+                    'organization_id' => $organization->id,
+                    'subscription_id' => $subscription->id,
+                    'provider' => $provider,
+                ]);
+            }
+
+            if (in_array($event['status'] ?? null, ['cancelled', 'past_due'], true)
+                && $subscription->renewal_for_subscription_id !== null) {
+                $subscription->update(['auto_renew' => false]);
+            }
 
             if (is_string($event['provider_customer_id'] ?? null)) {
                 OrganizationBillingCustomer::query()->updateOrCreate(
@@ -115,6 +263,57 @@ class SubscriptionWebhookProcessor
                 );
             }
         });
+
+        if ($renewedSubscriptionId !== null) {
+            $subscription = OrganizationSubscription::query()
+                ->with(['organization.billingManagers.user', 'plan'])
+                ->findOrFail($renewedSubscriptionId);
+            $recipients = $subscription->organization->billingManagers
+                ->pluck('user')
+                ->filter()
+                ->unique('id');
+
+            if ($recipients->isNotEmpty()) {
+                Notification::send(
+                    $recipients,
+                    (new OrganizationSubscriptionRenewed($subscription))->afterCommit(),
+                );
+            }
+        }
+
+        if ($upgradedSubscriptionId !== null) {
+            $subscription = OrganizationSubscription::query()
+                ->with(['organization.billingManagers.user', 'plan'])
+                ->findOrFail($upgradedSubscriptionId);
+            $recipients = $subscription->organization->billingManagers
+                ->pluck('user')
+                ->filter()
+                ->unique('id');
+
+            if ($recipients->isNotEmpty()) {
+                Notification::send(
+                    $recipients,
+                    (new OrganizationSubscriptionUpgraded($subscription, $previousPlanName ?? 'Starter'))->afterCommit(),
+                );
+            }
+        }
+
+        if ($latePaymentSubscriptionId !== null) {
+            $subscription = OrganizationSubscription::query()
+                ->with(['organization.billingManagers.user', 'plan'])
+                ->findOrFail($latePaymentSubscriptionId);
+            $recipients = $subscription->organization->billingManagers
+                ->pluck('user')
+                ->filter()
+                ->unique('id');
+
+            if ($recipients->isNotEmpty()) {
+                Notification::send(
+                    $recipients,
+                    (new OrganizationSubscriptionPaymentAfterExpiry($subscription))->afterCommit(),
+                );
+            }
+        }
     }
 
     /**

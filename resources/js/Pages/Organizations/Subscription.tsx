@@ -1,6 +1,6 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, useForm } from '@inertiajs/react';
-import { Building2, CheckCircle2, Users } from 'lucide-react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Building2, CheckCircle2, Trash2, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 interface SubscriptionPlan {
@@ -16,6 +16,9 @@ interface SubscriptionPlan {
     is_free: boolean;
     configured: boolean;
     payment_gateway: 'paystack' | 'flutterwave' | 'unsupported' | null;
+    auto_renew_supported: boolean;
+    can_upgrade: boolean;
+    upgrade_amount_minor: number | null;
 }
 
 interface Subscription {
@@ -23,8 +26,11 @@ interface Subscription {
     status: string;
     provider: string;
     auto_renew: boolean;
+    auto_renew_consent: boolean;
+    can_auto_renew: boolean;
     cancel_at_period_end: boolean;
     current_period_end: string | null;
+    can_manually_renew: boolean;
     plan: {
         id: number;
         name: string;
@@ -49,8 +55,12 @@ interface Props {
     countries: { id: number; name: string; currency_code: string }[];
     billingCountryLocked: boolean;
     subscription: Subscription | null;
-    pendingPlan: { id: number; name: string } | null;
+    pendingPlan: { id: number; name: string; is_upgrade: boolean } | null;
     usage: { projects: number; members: number };
+    recoveryMode: boolean;
+    freePlanRecoveryAvailable: boolean;
+    freePlanLimits: { projects: number | null; members: number | null };
+    recoveryProjects: { id: number; name: string }[];
     plans: SubscriptionPlan[];
     userRole: string;
     successMessage?: string | null;
@@ -76,8 +86,17 @@ export default function SubscriptionPage({
     userRole,
     successMessage,
     checkoutState,
+    recoveryMode,
+    freePlanRecoveryAvailable,
+    freePlanLimits,
+    recoveryProjects,
 }: Props) {
-    const checkoutForm = useForm<Record<string, string>>({});
+    const autoRenewSupported = plans.some((plan) => plan.auto_renew_supported);
+    const checkoutForm = useForm<{ auto_renew: boolean }>({
+        auto_renew: subscription?.status === 'pending'
+            ? subscription.auto_renew_consent
+            : autoRenewSupported,
+    });
     const renewalForm = useForm<Record<string, string>>({});
     const countryForm = useForm<{ country_id: number | '' }>({
         country_id: organization.country_id ?? '',
@@ -85,7 +104,6 @@ export default function SubscriptionPage({
     const canManageBilling = ['ADMIN', 'FINANCE_MANAGER'].includes(userRole);
     const isEntitled = ['active', 'past_due'].includes(subscription?.status ?? '');
     const isPaid = Boolean(subscription && subscription.provider !== 'free');
-    const canChangePlanInPlace = false;
     const isPending = subscription?.status === 'pending';
     const hasPendingCheckout = pendingPlan !== null;
     const billingError = Object.values(checkoutForm.errors)[0]
@@ -143,14 +161,36 @@ export default function SubscriptionPage({
                         Checkout is complete. Your subscription will be activated when payment confirmation is received.
                     </div>
                 )}
+                {checkoutState === 'confirmed' && (
+                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-200">
+                        Your payment was confirmed and the subscription is active.
+                    </div>
+                )}
                 {checkoutState === 'cancelled' && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
-                        Checkout was cancelled. No subscription payment was completed.
+                        Payment was not completed. Your current plan is unchanged; you can select a plan and try again.
+                    </div>
+                )}
+                {checkoutState === 'expired' && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+                        The payment was confirmed after the billing period ended, so the subscription was not activated. Contact support to review the charge.
+                    </div>
+                )}
+                {checkoutState === 'pending' && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+                        Your payment provider is still processing the payment. We’ll check again automatically.
+                    </div>
+                )}
+                {checkoutState === 'verification_pending' && (
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+                        We couldn’t verify the payment with Paystack yet. We’ll retry automatically.
                     </div>
                 )}
                 {hasPendingCheckout && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
-                        Checkout for the {pendingPlan.name} plan is pending. Your current plan stays in effect until payment is confirmed.
+                        {pendingPlan.is_upgrade
+                            ? `The upgrade to ${pendingPlan.name} is pending. Your current plan and limits stay in effect until payment is confirmed.`
+                            : `Checkout for the ${pendingPlan.name} plan is pending. Your current plan stays in effect until payment is confirmed.`}
                     </div>
                 )}
                 {billingError && (
@@ -243,6 +283,15 @@ export default function SubscriptionPage({
                                         {subscription.auto_renew ? 'Renews' : 'Access ends'} on {new Date(subscription.current_period_end).toLocaleDateString()}.
                                     </p>
                                 )}
+                                {isPaid
+                                    && isEntitled
+                                    && subscription.auto_renew_consent
+                                    && !subscription.auto_renew
+                                    && !subscription.can_auto_renew && (
+                                    <p className="mt-2 text-xs text-amber-300">
+                                        The payment provider did not return a reusable payment authorization. Automatic renewal is off; renew manually before access ends.
+                                    </p>
+                                )}
                             </>
                         )}
                         {subscription && isPaid && isEntitled && canManageBilling && (
@@ -256,7 +305,7 @@ export default function SubscriptionPage({
                                     >
                                         Turn off auto-renewal
                                     </button>
-                                ) : subscription.current_period_end ? (
+                                ) : subscription.can_auto_renew && subscription.current_period_end ? (
                                     <button
                                         type="button"
                                         onClick={() => updateRenewal(true)}
@@ -286,23 +335,91 @@ export default function SubscriptionPage({
                     </div>
                 </section>
 
+                {recoveryMode && (
+                    <section className="space-y-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5">
+                        <div>
+                            <h2 className="text-base font-bold text-amber-100">Subscription access is restricted</h2>
+                            {freePlanRecoveryAvailable ? (
+                                <p className="mt-2 text-sm text-amber-200">
+                                    This organization can return to its original Free plan. Remove projects or members until usage is within {freePlanLimits.projects} projects and {freePlanLimits.members} members; normal access will then be restored.
+                                </p>
+                            ) : (
+                                <p className="mt-2 text-sm text-amber-200">
+                                    This organization does not have a Free-plan entitlement. Renew a plan to restore access.
+                                </p>
+                            )}
+                        </div>
+                        {freePlanRecoveryAvailable && userRole === 'ADMIN' && (
+                            <>
+                                <Link
+                                    href={route('organizations.members.index', organization.id)}
+                                    className="inline-flex rounded-xl border border-amber-300/30 px-4 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-400/10"
+                                >
+                                    Remove organization members
+                                </Link>
+                                {recoveryProjects.length > 0 && (
+                                    <div className="divide-y divide-amber-300/20 rounded-xl border border-amber-300/20">
+                                        {recoveryProjects.map((project) => (
+                                            <div key={project.id} className="flex items-center justify-between gap-3 px-4 py-3">
+                                                <span className="truncate text-sm text-amber-50">{project.name}</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        if (confirm(`Remove ${project.name} from this organization?`)) {
+                                                            router.delete(route('projects.destroy', project.id));
+                                                        }
+                                                    }}
+                                                    className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-amber-300/30 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-400/10"
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                    Remove project
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </>
+                        )}
+                        {freePlanRecoveryAvailable && userRole !== 'ADMIN' && (
+                            <p className="text-sm text-amber-200">Ask an organization admin to remove projects or members to restore Free-plan access.</p>
+                        )}
+                    </section>
+                )}
+
                 {canManageBilling && (
                     <section className="space-y-4">
                         <div>
                             <h2 className="text-lg font-bold text-white">
-                                {isEntitled && isPaid ? 'Change plan' : hasPendingCheckout ? 'Continue checkout' : 'Choose a plan'}
+                                {isEntitled && isPaid ? 'Manage or upgrade plan' : hasPendingCheckout ? 'Continue checkout' : 'Choose a plan'}
                             </h2>
                             <p className="mt-1 text-sm text-slate-400">
                                 Plans set the maximum number of projects and organization members.
                             </p>
-                            {subscription && isEntitled && isPaid && subscription.cancel_at_period_end && (
-                                <p className="mt-2 text-xs text-amber-300">
-                                    Resume auto-renewal before changing this plan.
+                            {autoRenewSupported && (!isPaid || !isEntitled || subscription?.can_manually_renew) && (
+                                <label className="mt-4 flex max-w-2xl items-start gap-3 rounded-xl border border-slate-700 bg-slate-950/60 p-4 text-sm text-slate-300">
+                                    <input
+                                        type="checkbox"
+                                        checked={checkoutForm.data.auto_renew}
+                                        onChange={(event) => checkoutForm.setData('auto_renew', event.target.checked)}
+                                        className="mt-1 h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+                                    />
+                                    <span>
+                                        <span className="block font-semibold text-white">Automatically renew this subscription</span>
+                                    If the payment provider returns a reusable authorization and we verify it, we’ll use it to automatically renew this subscription. Plan upgrades keep the current renewal setting.
+                                    </span>
+                                </label>
+                            )}
+                            {!autoRenewSupported && (!isPaid || !isEntitled || subscription?.can_manually_renew) && (
+                                <p className="mt-2 text-xs text-slate-400">
+                                    Automatic renewal is unavailable for this payment provider and currency.
                                 </p>
                             )}
-                            {isEntitled && isPaid && !canChangePlanInPlace && (
-                                <p className="mt-2 text-xs text-amber-300">
-                                    This payment provider does not support in-place plan changes. You can choose a new plan after the current billing period ends.
+                            {checkoutForm.errors.auto_renew && (
+                                <p className="mt-2 text-xs text-rose-400">{checkoutForm.errors.auto_renew}</p>
+                            )}
+                            {isEntitled && isPaid && subscription?.plan.name === 'Starter' && (
+                                <p className="mt-2 text-xs text-slate-400">
+                                    A Starter-to-Growth upgrade is prorated for the remaining billing period and does not change the expiry date.
                                 </p>
                             )}
                         </div>
@@ -312,11 +429,16 @@ export default function SubscriptionPage({
                                     <div className="flex items-start justify-between gap-2">
                                         <h3 className="font-bold text-white">{plan.name}</h3>
                                         <span className="text-sm font-bold text-indigo-300">
-                                            {plan.amount_minor !== null && plan.currency_code && plan.minor_unit_exponent !== null
-                                                ? `${formatPrice(plan.amount_minor, plan.currency_code, plan.minor_unit_exponent)}/mo`
+                                            {plan.can_upgrade && plan.upgrade_amount_minor !== null && plan.currency_code && plan.minor_unit_exponent !== null
+                                                ? `${formatPrice(plan.upgrade_amount_minor, plan.currency_code, plan.minor_unit_exponent)} due now`
+                                                : plan.amount_minor !== null && plan.currency_code && plan.minor_unit_exponent !== null
+                                                    ? `${formatPrice(plan.amount_minor, plan.currency_code, plan.minor_unit_exponent)}/mo`
                                                 : 'Unavailable'}
                                         </span>
                                     </div>
+                                    {plan.can_upgrade && (
+                                        <p className="mt-2 text-xs text-emerald-300">Prorated for the time remaining; current expiry is unchanged.</p>
+                                    )}
                                     <p className="mt-2 min-h-10 text-xs leading-5 text-slate-400">{plan.description}</p>
                                     <ul className="mt-4 flex-1 space-y-2 text-xs text-slate-300">
                                         <li className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" />{plan.project_limit} projects</li>
@@ -343,17 +465,21 @@ export default function SubscriptionPage({
                                         disabled={!organization.country_id
                                             || !plan.configured
                                             || checkoutForm.processing
-                                            || (isEntitled && plan.id === subscription?.plan.id)
-                                            || (isEntitled && isPaid && !canChangePlanInPlace)
+                                            || (isEntitled && isPaid && plan.id === subscription?.plan.id && !subscription?.can_manually_renew)
+                                            || (isEntitled && isPaid && plan.id !== subscription?.plan.id && !plan.can_upgrade)
                                             || (hasPendingCheckout && plan.id !== pendingPlan.id)
-                                            || Boolean(subscription?.cancel_at_period_end)}
+                                            }
                                         className="mt-5 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
                                     >
                                         {hasPendingCheckout && plan.id === pendingPlan.id
                                             ? 'Continue checkout'
+                                            : isEntitled && isPaid && plan.id === subscription?.plan.id && subscription?.can_manually_renew
+                                                ? 'Renew this plan'
                                             : isEntitled && plan.id === subscription?.plan.id
                                             ? 'Current plan'
-                                            : isEntitled && isPaid && !canChangePlanInPlace
+                                            : isEntitled && isPaid && plan.can_upgrade
+                                                ? `Upgrade to ${plan.name}`
+                                            : isEntitled && isPaid && plan.id !== subscription?.plan.id
                                                 ? 'Unavailable for this provider'
                                             : plan.id === subscription?.plan.id
                                                 ? 'Renew this plan'

@@ -205,9 +205,25 @@ class ProjectController extends Controller
 
     public function destroy(Request $request, Project $project): RedirectResponse
     {
-        $this->authorizeProjectAdmin($request, $project);
+        $organization = $project->organization;
+        $isRecoveryMode = $organization->isInSubscriptionRecovery();
+        $isOrganizationAdmin = OrganizationMember::query()
+            ->where('organization_id', $organization->id)
+            ->where('user_id', $request->user()->id)
+            ->where('role', 'ADMIN')
+            ->exists();
+
+        if (! $isRecoveryMode || ! $isOrganizationAdmin) {
+            $this->authorizeProjectAdmin($request, $project);
+        }
 
         $project->delete();
+
+        if ($isRecoveryMode) {
+            return redirect()
+                ->route('organizations.subscription.show', $organization->id)
+                ->with('success', 'Project removed. Review the organization’s remaining usage.');
+        }
 
         return redirect()->route('projects.index')->with('success', 'Project deleted successfully.');
     }

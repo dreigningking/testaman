@@ -31,6 +31,7 @@ class OrganizationMemberController extends Controller
                 ? $organization->invitations()->with('invitedBy')->where('status', 'PENDING')->latest()->get()
                 : [],
             'userRole' => $currentMembership->role,
+            'recoveryMode' => $organization->isInSubscriptionRecovery(),
         ]);
     }
 

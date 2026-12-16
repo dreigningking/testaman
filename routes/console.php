@@ -9,5 +9,13 @@ Artisan::command('inspire', function () {
 })->purpose('Display an inspiring quote');
 
 Schedule::command('app:send-subscription-expiry-notices')
-    ->dailyAt('09:00')
-    ->withoutOverlapping();
+    ->everyMinute()
+    ->withoutOverlapping(5);
+
+Schedule::command('app:initiate-automatic-subscription-renewals')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(30);
+
+Schedule::command('app:verify-pending-subscriptions')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(10);

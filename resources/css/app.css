@@ -1,0 +1,252 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* -------------------------------------------------------------------------- */
+/* Modern Multi-Theme System & Precise Contrast Rules                         */
+/* -------------------------------------------------------------------------- */
+
+/* Default Dark Glass Theme */
+:root {
+  --bg-page: #020617;
+  --bg-card: rgba(15, 23, 42, 0.7);
+  --border-card: rgba(51, 65, 85, 0.7);
+  --text-title: #ffffff;
+  --text-body: #cbd5e1;
+  --text-muted: #64748b;
+}
+
+/* Light Theme Overrides */
+[data-theme="light"] {
+  --bg-page: #f8fafc;
+  --bg-card: #ffffff;
+  --border-card: #e2e8f0;
+  --text-title: #0f172a;
+  --text-body: #334155;
+  --text-muted: #64748b;
+}
+
+[data-theme="light"] body {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+}
+
+/* Brand Logo Text in Light Mode */
+[data-theme="light"] .brand-logo-title {
+  color: #0f172a !important;
+}
+
+/* Light Mode Card & Container Backgrounds */
+[data-theme="light"] .bg-slate-950,
+[data-theme="light"] .bg-slate-900,
+[data-theme="light"] .bg-slate-900\/40,
+[data-theme="light"] .bg-slate-900\/60,
+[data-theme="light"] .bg-slate-900\/80,
+[data-theme="light"] .bg-slate-900\/90,
+[data-theme="light"] .bg-slate-900\/95,
+[data-theme="light"] .bg-slate-950\/40,
+[data-theme="light"] .bg-slate-950\/60,
+[data-theme="light"] .bg-slate-950\/80 {
+  background-color: #ffffff !important;
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
+}
+
+/* Light Mode Gradients & Hero Cards */
+[data-theme="light"] .bg-gradient-to-r.from-slate-900,
+[data-theme="light"] .bg-gradient-to-r.from-slate-950 {
+  background: linear-gradient(135deg, #f8fafc 0%, #edf2f7 50%, #e0e7ff 100%) !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* Light Mode Borders */
+[data-theme="light"] .border-slate-800,
+[data-theme="light"] .border-slate-800\/80,
+[data-theme="light"] .border-slate-800\/60,
+[data-theme="light"] .border-slate-800\/70,
+[data-theme="light"] .border-slate-700\/50,
+[data-theme="light"] .border-slate-700\/60,
+[data-theme="light"] .divide-slate-800\/60 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #e2e8f0 !important;
+}
+
+/* Light Mode Typography & Titles */
+[data-theme="light"] h1,
+[data-theme="light"] h2,
+[data-theme="light"] h3,
+[data-theme="light"] h4,
+[data-theme="light"] .text-white {
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .text-slate-100,
+[data-theme="light"] .text-slate-200,
+[data-theme="light"] .text-slate-300 {
+  color: #1e293b !important;
+}
+
+[data-theme="light"] .text-slate-400 {
+  color: #475569 !important;
+}
+
+[data-theme="light"] .text-slate-500 {
+  color: #64748b !important;
+}
+
+/* Monospace & Code Badges in Light Mode */
+[data-theme="light"] .font-mono.bg-slate-800\/90,
+[data-theme="light"] .font-mono.bg-slate-950,
+[data-theme="light"] .font-mono.bg-slate-900 {
+  background-color: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* Hero Stats Pills in Light Mode */
+[data-theme="light"] .bg-purple-500\/10,
+[data-theme="light"] .bg-purple-500\/20 {
+  background-color: #f3e8ff !important;
+  border-color: #d8b4fe !important;
+  color: #6b21a8 !important;
+}
+
+[data-theme="light"] .bg-purple-500\/10 *,
+[data-theme="light"] .bg-purple-500\/20 * {
+  color: #6b21a8 !important;
+}
+
+[data-theme="light"] .bg-indigo-500\/10,
+[data-theme="light"] .bg-indigo-500\/20 {
+  background-color: #e0e7ff !important;
+  border-color: #a5b4fc !important;
+  color: #3730a3 !important;
+}
+
+[data-theme="light"] .bg-indigo-500\/10 *,
+[data-theme="light"] .bg-indigo-500\/20 * {
+  color: #3730a3 !important;
+}
+
+[data-theme="light"] .bg-amber-500\/10,
+[data-theme="light"] .bg-amber-500\/20 {
+  background-color: #fef3c7 !important;
+  border-color: #fde68a !important;
+  color: #92400e !important;
+}
+
+[data-theme="light"] .bg-amber-500\/10 *,
+[data-theme="light"] .bg-amber-500\/20 * {
+  color: #92400e !important;
+}
+
+[data-theme="light"] .bg-cyan-500\/10,
+[data-theme="light"] .bg-cyan-500\/15 {
+  background-color: #cffafe !important;
+  border-color: #a5f3fc !important;
+  color: #155e75 !important;
+}
+
+[data-theme="light"] .bg-cyan-500\/10 *,
+[data-theme="light"] .bg-cyan-500\/15 * {
+  color: #155e75 !important;
+}
+
+/* Force White Text on Primary Gradient & Solid Buttons */
+[data-theme="light"] .bg-indigo-600,
+[data-theme="light"] .bg-indigo-500,
+[data-theme="light"] .bg-rose-600,
+[data-theme="light"] .bg-rose-500,
+[data-theme="light"] .bg-emerald-600,
+[data-theme="light"] .bg-gradient-to-r.from-indigo-500,
+[data-theme="light"] .bg-gradient-to-r.from-indigo-600,
+[data-theme="light"] .bg-gradient-to-r.from-purple-600,
+[data-theme="light"] .bg-gradient-to-r.from-rose-600 {
+  color: #ffffff !important;
+}
+
+[data-theme="light"] .bg-indigo-600 *,
+[data-theme="light"] .bg-indigo-500 *,
+[data-theme="light"] .bg-rose-600 *,
+[data-theme="light"] .bg-rose-500 *,
+[data-theme="light"] .bg-emerald-600 *,
+[data-theme="light"] .bg-gradient-to-r.from-indigo-500 *,
+[data-theme="light"] .bg-gradient-to-r.from-indigo-600 *,
+[data-theme="light"] .bg-gradient-to-r.from-purple-600 *,
+[data-theme="light"] .bg-gradient-to-r.from-rose-600 * {
+  color: #ffffff !important;
+}
+
+/* Dashboard Button & Secondary Action Buttons in Light Mode */
+[data-theme="light"] .bg-slate-950\/60.backdrop-blur-md {
+  background-color: #f1f5f9 !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+[data-theme="light"] .bg-slate-950\/60.backdrop-blur-md * {
+  color: #0f172a !important;
+}
+
+/* Inputs, Selects, Textareas in Light Mode */
+[data-theme="light"] input,
+[data-theme="light"] select,
+[data-theme="light"] textarea {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+/* Nav Header in Light Mode */
+[data-theme="light"] nav {
+  background-color: rgba(255, 255, 255, 0.95) !important;
+  border-color: #e2e8f0 !important;
+  box-shadow: 0 4px 15px -3px rgba(0, 0, 0, 0.05) !important;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Midnight Cyber Theme Overrides                                            */
+/* -------------------------------------------------------------------------- */
+[data-theme="cyber"] body {
+  background-color: #030712 !important;
+  color: #f3f4f6 !important;
+}
+
+[data-theme="cyber"] .bg-slate-950,
+[data-theme="cyber"] .bg-slate-900 {
+  background-color: #090d16 !important;
+}
+
+[data-theme="cyber"] .border-slate-800,
+[data-theme="cyber"] .border-slate-800\/80 {
+  border-color: rgba(6, 182, 212, 0.35) !important;
+}
+
+[data-theme="cyber"] .text-indigo-400 {
+  color: #22d3ee !important;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Emerald Forest Theme Overrides                                            */
+/* -------------------------------------------------------------------------- */
+[data-theme="emerald"] body {
+  background-color: #022c22 !important;
+  color: #ecfdf5 !important;
+}
+
+[data-theme="emerald"] .bg-slate-950,
+[data-theme="emerald"] .bg-slate-900 {
+  background-color: #064e3b !important;
+}
+
+[data-theme="emerald"] .border-slate-800,
+[data-theme="emerald"] .border-slate-800\/80 {
+  border-color: rgba(16, 185, 129, 0.35) !important;
+}
+
+[data-theme="emerald"] .text-indigo-400 {
+  color: #34d399 !important;
+}
+
+/* Smooth theme transitions */
+body, nav, div, button, input, select, textarea {
+  transition: background-color 0.25s ease, border-color 0.25s ease, color 0.25s ease;
+}

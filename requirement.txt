@@ -1,0 +1,130 @@
+---------------------------------------
+USERS
+-------------------------------------
+Any user can signup
+When creating a project, user must select
+or create organization into which the project
+belongs. an organization can have a name and logo.
+
+When user logs in, his dashboard shows recent 
+organizations and recent projects,
+recent submissions (both mine and others. admin and dev can see other people's submissions)
+user can tranverse from organization to projects or directly to projects
+---------------------------------------
+ORGANIZATION
+-------------------------------------
+if a user is an admin in an organization, he can {
+    invite someone to be project manager{
+        a manager can do everything admin does on a project
+    },
+    invite someone to be finance manager{
+        a manager can manage subscriptions & payments
+    },
+}
+a member of organization may not be part of a project team
+
+organization dashboard shows 
+1. subscription and subscription limits {
+    number of projects an organization can create.
+    number of members in an organization
+    button to upgrade plan
+}
+
+2. projects
+-----------------------------
+SUBSCRIPTIONS
+-------------------------
+subscriptions are tied to organizations. 
+there are subscription plans among which we will have free which is the default
+default will have 1 organization, and allow 3 members
+subscription is monthly with automatic renewal
+user can cancel auto-renewal of subscription
+user cannot cancel current subscription.
+payment is made via gateways, so card details are not saved
+expiring subscriptions trigger emails to organization finance managers
+
+-----------------------------
+PROJECT
+-------------------------
+each project has a name, description, domain, 
+belongs to an organization
+projects have paths or sequence.
+each path is a sequence of pages that the testers will journey through
+each path has a name and the sequence numbering of the pages.
+a project manager can invite team members to projects
+a team member invited can accept or decline. 
+new team members invited to project automatically become organization member
+a team members can belong to multiple projects within and without the organization
+each team member has a role in the project.
+project roles are admin, tester, developer
+project admin can {
+    creates, edits, delete project,
+    set project pages & sections, profiles & parameters 
+    invites people to test
+    change user's role in a project
+    view submissions
+}
+project tester can {
+    find project, 
+    start, stop, submit or discard test session before submit, delete submission
+}
+project developer can {
+    set & update project pages & sections, profiles & parameters 
+    view submissions
+}
+
+---------------------------------------
+PROFILE
+-------------------------------------
+A project can have multiple test profiles
+Each profile has many parameters such as 
+name, device hardware, operating system, language,
+browser, etc (other custom parameters)
+
+---------------------------------------
+PAGES
+-------------------------------------
+each page has a name, url, description, features we want users to discover
+if page has sections{
+    we will define name, description, features
+}
+a page or section can have multiple submissions
+user can duplicate page and edit
+user can duplicate section and edit
+---------------------------------------
+SUBMISSIONS
+-------------------------------------
+each submission is tied to organization, project team member, a test profile, path, a page and sometimes a section.
+submission is either a screenshot or video recording with text field, and timestamp
+
+-----------------------
+TESTING
+-----------------------
+the user opens a project and sees many paths
+he clicks a path, selects a profile and starts the test.
+this initiates a window that asks the user to allow screen recording of the next tab
+the target page will open on the next tab and begin recording video or snapshots.
+when user is finished, he comes back to the first tab and clicks finish.
+a text field shows for user to fill and click submit.
+recording/screenshots are saved in submission
+user see other paths to test.
+
+------------------
+ENHNACEMENTS
+----------------
+Use a bot to crawl the website pages and 
+automatically create the pages into one path.
+let user sort the pages into multiple paths 
+let user duplicate pages
+
+
+------------------
+INVITATIONS
+----------------
+can be revoked by admin
+can be declined by user
+when declined or revoked, show button to go to dashboard or redirect to dashboard
+invitations already sent before the seat got full returned 404 after user tried to accept
+
+
+notification about invitations should redirect to the invitation when clicked

@@ -22,20 +22,20 @@ class TestPathTest extends TestCase
         $firstPage = Page::create(['project_id' => $project->id, 'title' => 'Homepage', 'display_order' => 1]);
         $secondPage = Page::create(['project_id' => $project->id, 'title' => 'Checkout', 'display_order' => 2]);
 
-        $this->actingAs($admin)->post(route('projects.paths.store', $project->id), [
+        $this->actingAs($admin)->post(route('projects.paths.store', $project), [
             'name' => 'New customer journey',
         ])->assertRedirect();
 
         $path = TestPath::firstOrFail();
 
-        $this->actingAs($admin)->post(route('projects.paths.pages.attach', [$project->id, $path->id]), [
+        $this->actingAs($admin)->post(route('projects.paths.pages.attach', [$project, $path]), [
             'page_id' => $firstPage->id,
         ])->assertRedirect();
-        $this->actingAs($admin)->post(route('projects.paths.pages.attach', [$project->id, $path->id]), [
+        $this->actingAs($admin)->post(route('projects.paths.pages.attach', [$project, $path]), [
             'page_id' => $secondPage->id,
         ])->assertRedirect();
 
-        $this->actingAs($admin)->put(route('projects.paths.pages.reorder', [$project->id, $path->id]), [
+        $this->actingAs($admin)->put(route('projects.paths.pages.reorder', [$project, $path]), [
             'orders' => [
                 ['id' => $secondPage->id],
                 ['id' => $firstPage->id],
@@ -67,7 +67,7 @@ class TestPathTest extends TestCase
             'role' => 'TESTER',
         ]);
 
-        $this->actingAs($tester)->post(route('projects.paths.store', $project->id), [
+        $this->actingAs($tester)->post(route('projects.paths.store', $project), [
             'name' => 'Unauthorized path',
         ])->assertForbidden();
 
@@ -87,7 +87,7 @@ class TestPathTest extends TestCase
         $page = Page::create(['project_id' => $otherProject->id, 'title' => 'Foreign Page']);
         $path = TestPath::create(['project_id' => $project->id, 'name' => 'Local path']);
 
-        $this->actingAs($admin)->post(route('projects.paths.pages.attach', [$project->id, $path->id]), [
+        $this->actingAs($admin)->post(route('projects.paths.pages.attach', [$project, $path]), [
             'page_id' => $page->id,
         ])->assertSessionHasErrors('page_id');
 
@@ -108,7 +108,7 @@ class TestPathTest extends TestCase
             'role' => 'TESTER',
         ]);
 
-        $this->actingAs($admin)->post(route('projects.paths.store', $project->id), [
+        $this->actingAs($admin)->post(route('projects.paths.store', $project), [
             'name' => 'Onboarding Flow',
         ])->assertRedirect();
 

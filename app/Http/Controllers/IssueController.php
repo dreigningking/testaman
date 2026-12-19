@@ -6,11 +6,13 @@ use App\Models\ActivityLog;
 use App\Models\Issue;
 use App\Models\IssueAttachment;
 use App\Models\IssueHistory;
-use App\Models\Notification;
 use App\Models\Project;
 use App\Models\ProjectMember;
 use App\Models\TestSubmission;
 use App\Models\TestSubmissionAttachment;
+use App\Notifications\IssueAssigned;
+use App\Notifications\IssueReopened;
+use App\Notifications\IssueResolved;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -214,12 +216,10 @@ class IssueController extends Controller
                         'new_value' => $issue->assignedTo->name,
                     ]);
 
-                    Notification::create([
-                        'user_id' => $assignedToId,
-                        'title' => 'Issue Assigned',
-                        'message' => "Issue {$issue->issue_code} has been assigned to you.",
-                        'link' => route('issues.show', $issue->id),
-                    ]);
+                    (new IssueAssigned(
+                        $issue->issue_code,
+                        route('issues.show', $issue->id),
+                    ))->sendTo($assignedToId);
                 }
 
                 ActivityLog::create([
@@ -313,12 +313,10 @@ class IssueController extends Controller
             'new_value' => $issue->assignedTo->name,
         ]);
 
-        Notification::create([
-            'user_id' => $validated['assigned_to_id'],
-            'title' => 'Issue Assigned',
-            'message' => "Issue {$issue->issue_code} has been assigned to you.",
-            'link' => route('issues.show', $issue->id),
-        ]);
+        (new IssueAssigned(
+            $issue->issue_code,
+            route('issues.show', $issue->id),
+        ))->sendTo((int) $validated['assigned_to_id']);
 
         ActivityLog::create([
             'project_id' => $issue->project_id,
@@ -370,12 +368,10 @@ class IssueController extends Controller
             && $issue->reported_by_id !== $user->id
             && $issue->reportedBy
             && in_array($issue->project->effectiveRoleFor($issue->reportedBy), ['ADMIN', 'DEVELOPER'], true)) {
-            Notification::create([
-                'user_id' => $issue->reported_by_id,
-                'title' => 'Issue Resolved',
-                'message' => "Issue {$issue->issue_code} was marked as Resolved.",
-                'link' => route('issues.show', $issue->id),
-            ]);
+            (new IssueResolved(
+                $issue->issue_code,
+                route('issues.show', $issue->id),
+            ))->sendTo($issue->reported_by_id);
         }
 
         ActivityLog::create([
@@ -415,12 +411,10 @@ class IssueController extends Controller
             && $issue->assigned_to_id !== $request->user()->id
             && $issue->assignedTo
             && in_array($issue->project->effectiveRoleFor($issue->assignedTo), ['ADMIN', 'DEVELOPER'], true)) {
-            Notification::create([
-                'user_id' => $issue->assigned_to_id,
-                'title' => 'Issue Reopened',
-                'message' => "Issue {$issue->issue_code} was reopened.",
-                'link' => route('issues.show', $issue->id),
-            ]);
+            (new IssueReopened(
+                $issue->issue_code,
+                route('issues.show', $issue->id),
+            ))->sendTo($issue->assigned_to_id);
         }
 
         ActivityLog::create([

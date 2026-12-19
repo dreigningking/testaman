@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 
 class Project extends Model
 {
@@ -12,6 +13,7 @@ class Project extends Model
     protected $fillable = [
         'organization_id',
         'project_code',
+        'slug',
         'name',
         'description',
         'url',
@@ -20,6 +22,38 @@ class Project extends Model
         'auto_approve_testers',
         'created_by_id',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (Project $project): void {
+            if (is_string($project->slug) && trim($project->slug) !== '') {
+                $project->slug = Str::slug($project->slug) ?: static::generateUniqueSlug($project->name ?? 'project');
+
+                return;
+            }
+
+            $project->slug = static::generateUniqueSlug($project->name ?? 'project');
+        });
+    }
+
+    public static function generateUniqueSlug(string $name): string
+    {
+        $base = Str::slug($name) ?: 'project';
+        $candidate = $base;
+        $suffix = 2;
+
+        while (static::query()->where('slug', $candidate)->exists()) {
+            $candidate = "{$base}-{$suffix}";
+            $suffix++;
+        }
+
+        return $candidate;
+    }
+
+    public function getRouteKeyName(): string
+    {
+        return 'slug';
+    }
 
     protected function casts(): array
     {
@@ -67,6 +101,11 @@ class Project extends Model
     public function testPaths()
     {
         return $this->hasMany(TestPath::class);
+    }
+
+    public function paths()
+    {
+        return $this->testPaths();
     }
 
     public function testProfiles()

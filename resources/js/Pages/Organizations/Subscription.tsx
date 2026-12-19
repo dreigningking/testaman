@@ -60,7 +60,7 @@ interface Props {
     recoveryMode: boolean;
     freePlanRecoveryAvailable: boolean;
     freePlanLimits: { projects: number | null; members: number | null };
-    recoveryProjects: { id: number; name: string }[];
+    recoveryProjects: { id: number; slug: string; name: string }[];
     plans: SubscriptionPlan[];
     userRole: string;
     successMessage?: string | null;
@@ -371,7 +371,7 @@ export default function SubscriptionPage({
                                                     type="button"
                                                     onClick={() => {
                                                         if (confirm(`Remove ${project.name} from this organization?`)) {
-                                                            router.delete(route('projects.destroy', project.id));
+                                                            router.delete(route('projects.destroy', project.slug));
                                                         }
                                                     }}
                                                     className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-amber-300/30 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-400/10"

@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
-use App\Models\Notification;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\Project;
@@ -11,6 +10,9 @@ use App\Models\ProjectMember;
 use App\Models\ProjectTesterApplication;
 use App\Models\TesterProfile;
 use App\Models\TestProfile;
+use App\Notifications\InAppDatabaseNotification;
+use App\Notifications\NewTesterApplication;
+use App\Notifications\NewTesterJoinedProject;
 use App\Services\OrganizationSeatService;
 use App\Services\SubscriptionExpiryService;
 use App\Services\TestProfileMatcher;
@@ -51,7 +53,7 @@ class MarketplaceController extends Controller
 
         $applications = ProjectTesterApplication::query()
             ->with([
-                'project:id,name,organization_id',
+                'project:id,slug,name,organization_id',
                 'project.organization:id,name',
                 'projectProfile',
                 'testerProfile',
@@ -114,6 +116,7 @@ class MarketplaceController extends Controller
 
                     return [
                         'id' => $project->id,
+                        'slug' => $project->slug,
                         'name' => $project->name,
                         'description' => $project->description,
                         'url' => $project->url,
@@ -274,9 +277,11 @@ class MarketplaceController extends Controller
                 $this->notifyProjectManagers(
                     $project,
                     $user->id,
-                    'New Crowd Tester Joined',
-                    "{$user->name} applied and was auto-approved as a tester on {$project->name}.",
-                    route('projects.members.index', $project->id),
+                    new NewTesterJoinedProject(
+                        $user->name,
+                        $project->name,
+                        route('projects.members.index', $project),
+                    ),
                 );
 
                 return 'approved';
@@ -294,9 +299,11 @@ class MarketplaceController extends Controller
             $this->notifyProjectManagers(
                 $project,
                 $user->id,
-                'New Tester Application',
-                "{$user->name} applied to test {$project->name}.",
-                route('projects.members.index', $project->id),
+                new NewTesterApplication(
+                    $user->name,
+                    $project->name,
+                    route('projects.members.index', $project),
+                ),
             );
 
             return 'pending';
@@ -333,7 +340,7 @@ class MarketplaceController extends Controller
         }
 
         if ($outcome === 'approved') {
-            return redirect()->route('projects.paths.index', $project->id)
+            return redirect()->route('projects.paths.index', $project)
                 ->with('success', "You've been approved to test {$project->name}! Pick a path to begin.");
         }
 
@@ -372,9 +379,7 @@ class MarketplaceController extends Controller
     private function notifyProjectManagers(
         Project $project,
         int $actorId,
-        string $title,
-        string $message,
-        string $link,
+        InAppDatabaseNotification $notification,
     ): void {
         $projectAdminIds = ProjectMember::query()
             ->where('project_id', $project->id)
@@ -393,19 +398,6 @@ class MarketplaceController extends Controller
             ->unique()
             ->reject(fn (int $id): bool => $id === $actorId);
 
-        $now = now();
-        $rows = $recipientIds->map(fn (int $userId): array => [
-            'user_id' => $userId,
-            'title' => $title,
-            'message' => $message,
-            'is_read' => false,
-            'link' => $link,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ])->values()->all();
-
-        if ($rows !== []) {
-            Notification::insert($rows);
-        }
+        $notification->sendToMany($recipientIds);
     }
 }

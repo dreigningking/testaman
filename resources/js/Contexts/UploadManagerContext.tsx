@@ -3,8 +3,8 @@ import { router } from '@inertiajs/react';
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw, UploadCloud, X } from 'lucide-react';
 
 export interface SubmissionUploadPayload {
-    projectId: number;
-    pathId: number;
+    projectSlug: string;
+    pathSlug: string;
     pageId: number;
     pageTitle: string;
     testProfileId: number;
@@ -127,7 +127,7 @@ export function UploadManagerProvider({ children }: { children: React.ReactNode 
                         formData.append('chunk', chunkBlob, `chunk_${chunkIndex}`);
 
                         const response = await window.axios.post(
-                            route('projects.submissions.upload-chunk', payload.projectId),
+                            route('projects.submissions.upload-chunk', payload.projectSlug),
                             formData,
                             {
                                 headers: { 'Content-Type': 'multipart/form-data' },
@@ -156,7 +156,7 @@ export function UploadManagerProvider({ children }: { children: React.ReactNode 
                 updateJob(jobId, { status: 'submitting', progress: 98 });
 
                 await window.axios.post(
-                    route('projects.paths.submissions.store', [payload.projectId, payload.pathId]),
+                    route('projects.paths.submissions.store', [payload.projectSlug, payload.pathSlug]),
                     {
                         page_id: payload.pageId,
                         test_profile_id: payload.testProfileId,

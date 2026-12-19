@@ -38,7 +38,7 @@ class ProjectTest extends TestCase
         $this->assertNotNull($member);
         $this->assertEquals('ADMIN', $member->role);
 
-        $response->assertRedirect(route('projects.show', $project->id));
+        $response->assertRedirect(route('projects.show', $project));
     }
 
     public function test_admin_can_add_pages_to_project(): void
@@ -56,7 +56,7 @@ class ProjectTest extends TestCase
             'role' => 'ADMIN',
         ]);
 
-        $response = $this->actingAs($user)->post(route('projects.pages.store', $project->id), [
+        $response = $this->actingAs($user)->post(route('projects.pages.store', $project), [
             'title' => 'Homepage',
             'description' => 'Main landing page',
             'url' => 'https://example.com',
@@ -85,7 +85,7 @@ class ProjectTest extends TestCase
         ProjectMember::create(['project_id' => $project->id, 'user_id' => $admin->id, 'role' => 'ADMIN']);
         ProjectMember::create(['project_id' => $project->id, 'user_id' => $tester->id, 'role' => 'TESTER']);
 
-        $this->actingAs($admin)->post(route('projects.pages.store', $project->id), [
+        $this->actingAs($admin)->post(route('projects.pages.store', $project), [
             'title' => 'Pricing Page',
             'capture_preference' => 'video',
         ])->assertRedirect();
@@ -123,12 +123,12 @@ class ProjectTest extends TestCase
         ]);
 
         $this->actingAs($projectManager)
-            ->get(route('projects.show', $project->id))
+            ->get(route('projects.show', $project))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page->where('userRole', 'ADMIN'));
 
         $this->actingAs($projectManager)
-            ->put(route('projects.update', $project->id), [
+            ->put(route('projects.update', $project), [
                 'name' => 'Updated By Project Manager',
             ])
             ->assertRedirect();
@@ -184,7 +184,7 @@ class ProjectTest extends TestCase
         ProjectMember::create(['project_id' => $project->id, 'user_id' => $admin->id, 'role' => 'ADMIN']);
 
         $this->actingAs($admin)
-            ->delete(route('projects.destroy', $project->id))
+            ->delete(route('projects.destroy', $project))
             ->assertRedirect(route('projects.index'));
 
         $this->assertDatabaseMissing('projects', ['id' => $project->id]);

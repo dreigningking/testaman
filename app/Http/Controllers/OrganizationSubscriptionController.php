@@ -126,7 +126,7 @@ class OrganizationSubscriptionController extends Controller
                 'members' => $freePlan?->member_limit,
             ],
             'recoveryProjects' => $recoveryMode && $freePlanRecoveryAvailable && $membership->role === 'ADMIN'
-                ? $organization->projects()->orderBy('name')->get(['id', 'name'])
+                ? $organization->projects()->orderBy('name')->get(['id', 'slug', 'name'])
                 : [],
             'usage' => [
                 'projects' => $organization->projects()->count(),

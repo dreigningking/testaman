@@ -28,7 +28,7 @@ class TestSessionTest extends TestCase
         $page = Page::create(['project_id' => $project->id, 'title' => 'Cart']);
         $path->pages()->attach($page->id, ['display_order' => 1]);
 
-        $response = $this->actingAs($tester)->post(route('test-sessions.start', $project->id), [
+        $response = $this->actingAs($tester)->post(route('test-sessions.start', $project), [
             'test_profile_id' => $profile->id,
             'tester_profile_id' => $testerProfile->id,
             'test_path_id' => $path->id,
@@ -73,8 +73,8 @@ class TestSessionTest extends TestCase
         $path->pages()->attach($page->id, ['display_order' => 1]);
 
         $this->actingAs($tester)
-            ->from(route('projects.paths.index', $project->id))
-            ->post(route('test-sessions.start', $project->id), [
+            ->from(route('projects.paths.index', $project))
+            ->post(route('test-sessions.start', $project), [
                 'test_profile_id' => $projectProfile->id,
                 'tester_profile_id' => $mismatchedPersonalProfile->id,
                 'test_path_id' => $path->id,
@@ -112,8 +112,8 @@ class TestSessionTest extends TestCase
 
         // Live screen is too narrow even though saved profile matches
         $this->actingAs($tester)
-            ->from(route('projects.paths.index', $project->id))
-            ->post(route('test-sessions.start', $project->id), [
+            ->from(route('projects.paths.index', $project))
+            ->post(route('test-sessions.start', $project), [
                 'test_profile_id' => $projectProfile->id,
                 'tester_profile_id' => $personalProfile->id,
                 'test_path_id' => $path->id,
@@ -125,7 +125,7 @@ class TestSessionTest extends TestCase
         $this->assertDatabaseCount('test_sessions', 0);
 
         // Live screen within bounds succeeds (also verifies 'Any' wildcards work)
-        $response = $this->actingAs($tester)->post(route('test-sessions.start', $project->id), [
+        $response = $this->actingAs($tester)->post(route('test-sessions.start', $project), [
             'test_profile_id' => $projectProfile->id,
             'tester_profile_id' => $personalProfile->id,
             'test_path_id' => $path->id,
@@ -147,8 +147,8 @@ class TestSessionTest extends TestCase
         $path = TestPath::create(['project_id' => $project->id, 'name' => 'Checkout']);
 
         $this->actingAs($tester)
-            ->from(route('projects.paths.index', $project->id))
-            ->post(route('test-sessions.start', $project->id), [
+            ->from(route('projects.paths.index', $project))
+            ->post(route('test-sessions.start', $project), [
                 'test_profile_id' => $profile->id,
                 'test_path_id' => $path->id,
             ])
@@ -209,7 +209,7 @@ class TestSessionTest extends TestCase
 
         $this->actingAs($tester)
             ->post(route('test-sessions.abandon', $session->id))
-            ->assertRedirect(route('projects.paths.index', $project->id));
+            ->assertRedirect(route('projects.paths.index', $project));
 
         $this->assertDatabaseHas('test_sessions', [
             'id' => $session->id,
@@ -229,7 +229,7 @@ class TestSessionTest extends TestCase
 
         $this->actingAs($tester)
             ->post(route('test-sessions.complete', $session->id))
-            ->assertRedirect(route('projects.paths.index', $project->id));
+            ->assertRedirect(route('projects.paths.index', $project));
 
         $this->assertDatabaseHas('test_sessions', [
             'id' => $session->id,

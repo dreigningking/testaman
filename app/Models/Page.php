@@ -17,9 +17,17 @@ class Page extends Model
         'image',
         'instructions',
         'features',
+        'suggested_sections',
         'capture_preference',
         'display_order',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'suggested_sections' => 'array',
+        ];
+    }
 
     public function project()
     {

@@ -129,7 +129,7 @@ class RegistrationTest extends TestCase
 
         $this->actingAs($user)
             ->post(route('project-invitations.accept', $invitation->token))
-            ->assertRedirect(route('projects.show', $project->id));
+            ->assertRedirect(route('projects.show', $project));
     }
 
     public function test_unverified_email_squatter_receives_no_in_app_invite_notification_and_cannot_accept(): void

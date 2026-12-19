@@ -33,6 +33,57 @@ class SectionController extends Controller
         return redirect()->back()->with('success', 'Section created successfully.');
     }
 
+    public function bulkStore(Request $request, Page $page): RedirectResponse
+    {
+        $this->projectEditor($request, $page);
+
+        $validated = $request->validate([
+            'sections' => ['required', 'array', 'min:1', 'max:30'],
+            'sections.*.title' => ['required', 'string', 'max:255'],
+            'sections.*.description' => ['nullable', 'string', 'max:1000'],
+            'sections.*.features' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $createdCount = DB::transaction(function () use ($page, $validated): int {
+            $existingTitles = Section::where('page_id', $page->id)
+                ->pluck('title')
+                ->map(fn (string $title): string => mb_strtolower(trim($title)))
+                ->flip()
+                ->all();
+
+            $maxOrder = (int) (Section::where('page_id', $page->id)->max('display_order') ?? 0);
+            $created = 0;
+
+            foreach ($validated['sections'] as $item) {
+                $title = trim($item['title']);
+                $normalized = mb_strtolower($title);
+                if ($title === '' || isset($existingTitles[$normalized])) {
+                    continue;
+                }
+
+                $existingTitles[$normalized] = true;
+                $maxOrder++;
+
+                Section::create([
+                    'page_id' => $page->id,
+                    'title' => $title,
+                    'description' => $item['description'] ?? null,
+                    'features' => $item['features'] ?? null,
+                    'display_order' => $maxOrder,
+                ]);
+                $created++;
+            }
+
+            return $created;
+        });
+
+        if ($createdCount === 0) {
+            return redirect()->back()->with('status', 'All selected sections already exist on this page.');
+        }
+
+        return redirect()->back()->with('success', "Added {$createdCount} section(s) to {$page->title}.");
+    }
+
     public function update(Request $request, Section $section): RedirectResponse
     {
         $this->projectEditor($request, $section->page);

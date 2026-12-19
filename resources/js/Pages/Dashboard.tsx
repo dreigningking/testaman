@@ -14,6 +14,7 @@ interface OrganizationSummary {
 
 interface ProjectSummary {
     id: number;
+    slug: string;
     name: string;
     url: string | null;
     organization: string | null;
@@ -24,6 +25,7 @@ interface SubmissionSummary {
     id: number;
     user_id: number;
     project_id: number;
+    project_slug: string;
     project_name: string;
     page_title: string;
     tester_name: string;
@@ -118,7 +120,7 @@ export default function Dashboard({ organizations, projects, submissions, curren
                                     {projects.map((project) => (
                                         <li key={project.id}>
                                             <Link
-                                                href={route('projects.show', project.id)}
+                                                href={route('projects.show', project.slug)}
                                                 className="flex items-center justify-between rounded-xl bg-slate-950/60 p-4 transition hover:bg-slate-800"
                                             >
                                                 <div className="min-w-0">
@@ -168,7 +170,7 @@ export default function Dashboard({ organizations, projects, submissions, curren
                                             <p className="mt-2 line-clamp-2 text-sm text-slate-300">{submission.feedback}</p>
                                         </div>
                                         <Link
-                                            href={route('projects.submissions.index', submission.project_id)}
+                                            href={route('projects.submissions.index', submission.project_slug)}
                                             className="shrink-0 text-sm font-semibold text-indigo-300 hover:text-indigo-200"
                                         >
                                             View submissions

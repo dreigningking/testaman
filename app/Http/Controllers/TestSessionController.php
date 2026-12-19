@@ -254,7 +254,7 @@ class TestSessionController extends Controller
             'message' => "Completed test session {$session->session_code}",
         ]);
 
-        return redirect()->route('projects.paths.index', $session->project_id)
+        return redirect()->route('projects.paths.index', $project)
             ->with('success', 'Test session completed successfully! Choose another path to test.');
     }
 
@@ -281,7 +281,7 @@ class TestSessionController extends Controller
             'message' => "Discarded test session {$session->session_code}",
         ]);
 
-        return redirect()->route('projects.paths.index', $session->project_id)
+        return redirect()->route('projects.paths.index', $project)
             ->with('success', 'Test session discarded.');
     }
 

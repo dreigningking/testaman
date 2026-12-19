@@ -32,8 +32,8 @@ class PathWorkspaceSubmissionTest extends TestCase
 
         $this->actingAs($tester)
             ->get(route('projects.paths.workspace', [
-                'project' => $project->id,
-                'path' => $path->id,
+                'project' => $project,
+                'path' => $path,
                 'test_profile_id' => $projectProfile->id,
                 'tester_profile_id' => $testerProfile->id,
             ]))
@@ -65,12 +65,12 @@ class PathWorkspaceSubmissionTest extends TestCase
 
         $this->actingAs($tester)
             ->get(route('projects.paths.workspace', [
-                'project' => $project->id,
-                'path' => $path->id,
+                'project' => $project,
+                'path' => $path,
                 'test_profile_id' => $projectProfile->id,
                 'tester_profile_id' => $wrongProfile->id,
             ]))
-            ->assertRedirect(route('projects.paths.index', $project->id))
+            ->assertRedirect(route('projects.paths.show', [$project, $path]))
             ->assertSessionHasErrors('tester_profile_id');
     }
 
@@ -93,7 +93,7 @@ class PathWorkspaceSubmissionTest extends TestCase
         $chunk1 = substr($webmBytes, 40);
         $uuid = 'upload_chunk_test_001';
 
-        $res0 = $this->actingAs($tester)->post(route('projects.submissions.upload-chunk', $project->id), [
+        $res0 = $this->actingAs($tester)->post(route('projects.submissions.upload-chunk', $project), [
             'upload_uuid' => $uuid,
             'chunk_index' => 0,
             'total_chunks' => 2,
@@ -105,7 +105,7 @@ class PathWorkspaceSubmissionTest extends TestCase
         $res0->assertOk()->assertJson(['status' => 'UPLOADING', 'received_chunks' => 1]);
 
         // Another user cannot hijack the same upload_uuid
-        $this->actingAs($otherTester)->post(route('projects.submissions.upload-chunk', $project->id), [
+        $this->actingAs($otherTester)->post(route('projects.submissions.upload-chunk', $project), [
             'upload_uuid' => $uuid,
             'chunk_index' => 1,
             'total_chunks' => 2,
@@ -115,7 +115,7 @@ class PathWorkspaceSubmissionTest extends TestCase
             'chunk' => UploadedFile::fake()->createWithContent('chunk_1', $chunk1),
         ])->assertForbidden();
 
-        $res1 = $this->actingAs($tester)->post(route('projects.submissions.upload-chunk', $project->id), [
+        $res1 = $this->actingAs($tester)->post(route('projects.submissions.upload-chunk', $project), [
             'upload_uuid' => $uuid,
             'chunk_index' => 1,
             'total_chunks' => 2,
@@ -129,7 +129,7 @@ class PathWorkspaceSubmissionTest extends TestCase
 
         // Submit test from Path Workspace
         $submitRes = $this->actingAs($tester)->postJson(
-            route('projects.paths.submissions.store', [$project->id, $path->id]),
+            route('projects.paths.submissions.store', [$project, $path]),
             [
                 'page_id' => $page->id,
                 'test_profile_id' => $projectProfile->id,
@@ -158,7 +158,7 @@ class PathWorkspaceSubmissionTest extends TestCase
 
         // Cannot raise an Issue or delete submission while still PROCESSING
         $this->actingAs($admin)
-            ->from(route('projects.submissions.index', $project->id))
+            ->from(route('projects.submissions.index', $project))
             ->post(route('issues.store'), [
                 'test_submission_id' => $submission->id,
                 'title' => 'Premature issue',
@@ -167,7 +167,7 @@ class PathWorkspaceSubmissionTest extends TestCase
             ->assertSessionHasErrors('test_submission_id');
 
         $this->actingAs($tester)
-            ->from(route('projects.submissions.index', $project->id))
+            ->from(route('projects.submissions.index', $project))
             ->delete(route('test-submissions.destroy', $submission->id))
             ->assertSessionHasErrors('submission');
 
@@ -199,7 +199,7 @@ class PathWorkspaceSubmissionTest extends TestCase
 
         $webmBytes = hex2bin('1a45dfa39f4286810142f7810142f2810442f381084282847765626d4287810242858102').str_repeat('B', 32);
 
-        $res = $this->actingAs($tester)->post(route('projects.submissions.upload-chunk', $project->id), [
+        $res = $this->actingAs($tester)->post(route('projects.submissions.upload-chunk', $project), [
             'upload_uuid' => 'upload_wrong_type_001',
             'chunk_index' => 0,
             'total_chunks' => 1,
@@ -212,7 +212,7 @@ class PathWorkspaceSubmissionTest extends TestCase
 
         Queue::fake();
         $this->actingAs($tester)->postJson(
-            route('projects.paths.submissions.store', [$project->id, $path->id]),
+            route('projects.paths.submissions.store', [$project, $path]),
             [
                 'page_id' => $page->id,
                 'test_profile_id' => $projectProfile->id,

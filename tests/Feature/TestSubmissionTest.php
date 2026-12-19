@@ -164,9 +164,9 @@ class TestSubmissionTest extends TestCase
         ]);
 
         $this->actingAs($tester)
-            ->from(route('projects.submissions.index', $project->id))
+            ->from(route('projects.submissions.index', $project))
             ->delete(route('test-submissions.destroy', $submission->id))
-            ->assertRedirect(route('projects.submissions.index', $project->id));
+            ->assertRedirect(route('projects.submissions.index', $project));
 
         $this->assertDatabaseMissing('test_submissions', ['id' => $submission->id]);
         Storage::disk('local')->assertMissing($pathName);
@@ -264,7 +264,7 @@ class TestSubmissionTest extends TestCase
         ]);
 
         $this->actingAs($tester)
-            ->from(route('projects.submissions.index', $project->id))
+            ->from(route('projects.submissions.index', $project))
             ->delete(route('test-submissions.destroy', $submission->id))
             ->assertSessionHasErrors('submission');
 

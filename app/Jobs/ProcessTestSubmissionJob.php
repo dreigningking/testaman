@@ -2,11 +2,11 @@
 
 namespace App\Jobs;
 
-use App\Models\Notification;
 use App\Models\OrganizationMember;
 use App\Models\ProjectMember;
 use App\Models\StagedSubmissionUpload;
 use App\Models\TestSubmission;
+use App\Notifications\TestSubmissionReady;
 use finfo;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -259,22 +259,16 @@ class ProcessTestSubmissionJob implements ShouldQueue
             return;
         }
 
-        $now = now();
         $testerName = $submission->user?->name ?? 'A tester';
         $pageTitle = $submission->page?->title ?? 'a page';
-        $link = route('projects.submissions.index', $project->id);
+        $link = route('projects.submissions.index', $project);
 
-        $rows = $recipientIds->map(fn (int $recipientId): array => [
-            'user_id' => $recipientId,
-            'title' => 'New Test Submission Ready',
-            'message' => "{$testerName} submitted a test for \"{$pageTitle}\" in {$project->name}.",
-            'is_read' => false,
-            'link' => $link,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ])->all();
-
-        Notification::insert($rows);
+        (new TestSubmissionReady(
+            $testerName,
+            $pageTitle,
+            $project->name,
+            $link,
+        ))->sendToMany($recipientIds);
     }
 
     private function safeExtension(string $originalName, ?string $clientMime): string

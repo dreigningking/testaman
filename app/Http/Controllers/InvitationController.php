@@ -184,7 +184,7 @@ class InvitationController extends Controller
             ]);
         }
 
-        return redirect()->route('projects.show', $invitation->project_id)
+        return redirect()->route('projects.show', $invitation->project)
             ->with('success', "Welcome! You are now a member of {$invitation->project->name}.");
     }
 

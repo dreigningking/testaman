@@ -3,12 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Mail\WorkspaceInvitationMail;
-use App\Models\Notification;
 use App\Models\Organization;
 use App\Models\OrganizationInvitation;
 use App\Models\OrganizationMember;
 use App\Models\ProjectMember;
 use App\Models\User;
+use App\Notifications\OrganizationInvitation as OrganizationInvitationNotification;
 use App\Services\OrganizationSeatService;
 use App\Services\SubscriptionExpiryService;
 use Illuminate\Http\RedirectResponse;
@@ -106,12 +106,11 @@ class OrganizationMemberController extends Controller
         ));
 
         if ($user && $user->hasVerifiedEmail()) {
-            Notification::create([
-                'user_id' => $user->id,
-                'title' => 'Organization Invitation',
-                'message' => "You have been invited to join {$organization->name} as a {$invitation->role}.",
-                'link' => route('organization-invitations.show', $token),
-            ]);
+            (new OrganizationInvitationNotification(
+                $organization->name,
+                $invitation->role,
+                route('organization-invitations.show', $token),
+            ))->sendTo($user->id);
         }
 
         return redirect()->back()->with('success', 'Organization invitation sent.');

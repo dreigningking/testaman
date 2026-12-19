@@ -28,7 +28,7 @@ class InvitationTest extends TestCase
         $admin->markEmailAsVerified();
         [, $project] = $this->createOrganizationAndProject($admin);
 
-        $response = $this->actingAs($admin)->post(route('projects.members.invite', $project->id), [
+        $response = $this->actingAs($admin)->post(route('projects.members.invite', $project), [
             'email' => 'tester@example.com',
             'role' => 'TESTER',
         ]);
@@ -59,8 +59,8 @@ class InvitationTest extends TestCase
         $this->fillOrganizationSeats($organization, 2);
 
         $this->actingAs($admin)
-            ->from(route('projects.members.index', $project->id))
-            ->post(route('projects.members.invite', $project->id), [
+            ->from(route('projects.members.index', $project))
+            ->post(route('projects.members.invite', $project), [
                 'email' => 'tester@example.com',
                 'role' => 'TESTER',
             ])
@@ -81,7 +81,7 @@ class InvitationTest extends TestCase
 
         $response = $this->actingAs($invitee)->post(route('project-invitations.accept', $invitation->token));
 
-        $response->assertRedirect(route('projects.show', $project->id));
+        $response->assertRedirect(route('projects.show', $project));
         $this->assertDatabaseHas('organization_members', [
             'organization_id' => $organization->id,
             'user_id' => $invitee->id,
@@ -110,7 +110,7 @@ class InvitationTest extends TestCase
         $invitation = $this->createInvitation($project, $admin, $invitee->email);
 
         $this->actingAs($admin)
-            ->delete(route('projects.invitations.destroy', [$project->id, $invitation->id]))
+            ->delete(route('projects.invitations.destroy', [$project, $invitation->id]))
             ->assertRedirect();
 
         $invitation->refresh();
@@ -151,13 +151,13 @@ class InvitationTest extends TestCase
         $invitation = $this->createInvitation($project, $admin, 'invitee@example.com');
 
         $this->actingAs($tester)
-            ->delete(route('projects.invitations.destroy', [$project->id, $invitation->id]))
+            ->delete(route('projects.invitations.destroy', [$project, $invitation->id]))
             ->assertForbidden();
 
         $otherAdmin = User::factory()->create();
         [, $otherProject] = $this->createOrganizationAndProject($otherAdmin);
         $this->actingAs($otherAdmin)
-            ->delete(route('projects.invitations.destroy', [$otherProject->id, $invitation->id]))
+            ->delete(route('projects.invitations.destroy', [$otherProject, $invitation->id]))
             ->assertNotFound();
 
         $this->assertDatabaseHas('invitations', [
@@ -332,7 +332,7 @@ class InvitationTest extends TestCase
             );
 
         $this->post(route('project-invitations.accept', $invitation->token))
-            ->assertRedirect(route('projects.show', $project->id));
+            ->assertRedirect(route('projects.show', $project));
 
         $this->assertDatabaseHas('organization_members', [
             'organization_id' => $organization->id,

@@ -19,3 +19,7 @@ Schedule::command('app:initiate-automatic-subscription-renewals')
 Schedule::command('app:verify-pending-subscriptions')
     ->everyFiveMinutes()
     ->withoutOverlapping(10);
+
+Schedule::command('app:send-unread-notification-reminders')
+    ->daily()
+    ->withoutOverlapping(60);

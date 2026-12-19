@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Jobs\ProcessTestSubmissionJob;
 use App\Models\ActivityLog;
-use App\Models\Notification;
 use App\Models\OrganizationMember;
 use App\Models\Page;
 use App\Models\Project;
@@ -17,6 +16,8 @@ use App\Models\TestSession;
 use App\Models\TestSubmission;
 use App\Models\TestSubmissionAttachment;
 use App\Models\TestSubmissionComment;
+use App\Notifications\SubmissionFeedbackReceived;
+use App\Notifications\SubmissionTesterReplied;
 use App\Services\TestProfileMatcher;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -46,7 +47,7 @@ class TestSubmissionController extends Controller
         $relations = [
             'user:id,name',
             'testProfile:id,name,device_type,operating_system,browser',
-            'testPath:id,name',
+            'testPath:id,slug,name',
             'page:id,title',
             'section:id,title',
             'reviewedBy:id,name',
@@ -519,17 +520,15 @@ class TestSubmissionController extends Controller
             'body' => $validated['body'],
         ]);
 
-        $link = route('projects.submissions.index', $project->id);
-        $now = now();
+        $link = route('projects.submissions.index', $project);
 
         if ($user->id !== $submission->user_id) {
             if ($project->effectiveRoleFor($submission->user) !== null) {
-                Notification::create([
-                    'user_id' => $submission->user_id,
-                    'title' => 'Feedback on Your Test Submission',
-                    'message' => "{$user->name} commented on your submission in {$project->name}.",
-                    'link' => $link,
-                ]);
+                (new SubmissionFeedbackReceived(
+                    $user->name,
+                    $project->name,
+                    $link,
+                ))->sendTo($submission->user_id);
             }
         } else {
             $activeProjectMemberIds = ProjectMember::query()
@@ -556,19 +555,11 @@ class TestSubmissionController extends Controller
                 ->unique()
                 ->reject(fn (int $id): bool => $id === $user->id);
 
-            $rows = $recipientIds->map(fn (int $recipientId): array => [
-                'user_id' => $recipientId,
-                'title' => 'Tester Replied on Submission',
-                'message' => "{$user->name} replied on a test submission in {$project->name}.",
-                'is_read' => false,
-                'link' => $link,
-                'created_at' => $now,
-                'updated_at' => $now,
-            ])->values()->all();
-
-            if ($rows !== []) {
-                Notification::insert($rows);
-            }
+            (new SubmissionTesterReplied(
+                $user->name,
+                $project->name,
+                $link,
+            ))->sendToMany($recipientIds);
         }
 
         return redirect()->back()->with('success', 'Feedback comment posted.');

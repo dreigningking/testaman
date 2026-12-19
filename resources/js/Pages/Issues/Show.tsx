@@ -91,7 +91,7 @@ export default function Show({ issue, developers, userRole, currentUserId }: Pro
             <div className="space-y-8 max-w-5xl mx-auto">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <Link
-                        href={route('projects.issues.index', issue.project_id)}
+                        href={route('projects.issues.index', issue.project.slug)}
                         className="inline-flex items-center space-x-1.5 text-xs text-slate-400 hover:text-slate-200 transition-colors"
                     >
                         <ArrowLeft className="w-4 h-4" />
@@ -225,7 +225,7 @@ export default function Show({ issue, developers, userRole, currentUserId }: Pro
                                     <span>Source Test Submission #{issue.test_submission.id} (Recorded by {issue.test_submission.user?.name})</span>
                                 </div>
                                 <Link
-                                    href={route('projects.submissions.index', issue.project_id)}
+                                    href={route('projects.submissions.index', issue.project.slug)}
                                     className="text-xs font-semibold text-indigo-400 hover:underline"
                                 >
                                     View in Submissions →

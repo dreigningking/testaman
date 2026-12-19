@@ -100,7 +100,7 @@ class TestProfileMatchingTest extends TestCase
         ProjectMember::create(['project_id' => $project->id, 'user_id' => $tester->id, 'role' => 'TESTER']);
 
         $this->actingAs($admin)
-            ->post(route('projects.test-profiles.store', $project->id), [
+            ->post(route('projects.test-profiles.store', $project), [
                 'name' => 'Any Desktop Browser',
                 'device_type' => 'Laptop',
                 'operating_system' => 'Any',
@@ -132,7 +132,7 @@ class TestProfileMatchingTest extends TestCase
 
         // Credentials visible to ADMIN on project profile page
         $this->actingAs($admin)
-            ->get(route('projects.test-profiles.index', $project->id))
+            ->get(route('projects.test-profiles.index', $project))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->where('profiles.0.test_credentials.email', 'qa-account@example.com')
@@ -140,7 +140,7 @@ class TestProfileMatchingTest extends TestCase
 
         // Credentials hidden from TESTER on project profile page
         $this->actingAs($tester)
-            ->get(route('projects.test-profiles.index', $project->id))
+            ->get(route('projects.test-profiles.index', $project))
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->missing('profiles.0.test_credentials')
@@ -298,7 +298,7 @@ class TestProfileMatchingTest extends TestCase
         ProjectMember::create(['project_id' => $project->id, 'user_id' => $admin->id, 'role' => 'ADMIN']);
 
         $this->actingAs($admin)
-            ->post(route('projects.test-profiles.store', $project->id), [
+            ->post(route('projects.test-profiles.store', $project), [
                 'name' => 'Small Mobile Max Only',
                 'device_type' => 'Mobile Phone',
                 'operating_system' => 'Any',

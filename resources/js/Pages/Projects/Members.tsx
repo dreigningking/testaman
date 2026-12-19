@@ -84,7 +84,7 @@ export default function Members({ project, members, invitations, applications = 
 
     const submitInvite = (e: React.FormEvent) => {
         e.preventDefault();
-        post(route('projects.members.invite', project.id), {
+        post(route('projects.members.invite', project.slug), {
             onSuccess: () => {
                 setInviteModalOpen(false);
                 reset();
@@ -155,7 +155,7 @@ export default function Members({ project, members, invitations, applications = 
                                             type="button"
                                             onClick={() =>
                                                 router.post(
-                                                    route('projects.applications.approve', [project.id, app.id]),
+                                                    route('projects.applications.approve', [project.slug, app.id]),
                                                     {},
                                                     { preserveScroll: true },
                                                 )
@@ -169,7 +169,7 @@ export default function Members({ project, members, invitations, applications = 
                                             type="button"
                                             onClick={() =>
                                                 router.post(
-                                                    route('projects.applications.reject', [project.id, app.id]),
+                                                    route('projects.applications.reject', [project.slug, app.id]),
                                                     {},
                                                     { preserveScroll: true },
                                                 )
@@ -241,7 +241,7 @@ export default function Members({ project, members, invitations, applications = 
                                                         <select
                                                             value={m.role}
                                                             onChange={(e) => {
-                                                                router.patch(route('projects.members.role', [project.id, m.id]), {
+                                                                router.patch(route('projects.members.role', [project.slug, m.id]), {
                                                                     role: e.target.value,
                                                                 });
                                                             }}
@@ -255,7 +255,7 @@ export default function Members({ project, members, invitations, applications = 
                                                         <button
                                                             onClick={() => {
                                                                 if (confirm(`Remove ${m.user.name} from project?`)) {
-                                                                    router.delete(route('projects.members.destroy', [project.id, m.id]));
+                                                                    router.delete(route('projects.members.destroy', [project.slug, m.id]));
                                                                 }
                                                             }}
                                                             className="p-1 text-slate-500 hover:text-rose-400"
@@ -315,7 +315,7 @@ export default function Members({ project, members, invitations, applications = 
                                                     onClick={() => {
                                                         if (confirm(`Revoke the invitation for ${inv.email}?`)) {
                                                             router.delete(
-                                                                route('projects.invitations.destroy', [project.id, inv.id]),
+                                                                route('projects.invitations.destroy', [project.slug, inv.id]),
                                                                 { preserveScroll: true },
                                                             );
                                                         }

@@ -100,7 +100,7 @@ export default function Index({
         if (currentFilters.assigned_to_id === '') delete currentFilters.assigned_to_id;
         if (currentFilters.search === '') delete currentFilters.search;
 
-        router.get(route('projects.issues.index', project.id), currentFilters, {
+        router.get(route('projects.issues.index', project.slug), currentFilters, {
             preserveState: true,
             replace: true,
         });
@@ -337,7 +337,7 @@ export default function Index({
                             Review tester recordings on the Submissions page to raise new tracked issues.
                         </p>
                         <Link
-                            href={route('projects.submissions.index', project.id)}
+                            href={route('projects.submissions.index', project.slug)}
                             className="inline-flex items-center rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
                         >
                             Go to Submissions

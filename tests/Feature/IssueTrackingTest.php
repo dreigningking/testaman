@@ -82,7 +82,7 @@ class IssueTrackingTest extends TestCase
 
         // 3. Tester is blocked from viewing issues list or raising issues directly
         $this->actingAs($tester)
-            ->get(route('projects.issues.index', $project->id))
+            ->get(route('projects.issues.index', $project))
             ->assertForbidden();
 
         $this->actingAs($tester)

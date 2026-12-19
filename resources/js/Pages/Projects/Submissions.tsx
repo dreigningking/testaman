@@ -65,7 +65,7 @@ interface Developer {
 }
 
 interface Props {
-    project: { id: number; name: string };
+    project: { id: number; slug: string; name: string };
     userRole: 'ADMIN' | 'TESTER' | 'DEVELOPER';
     currentUserId: number;
     developers?: Developer[];
@@ -121,7 +121,7 @@ export default function Submissions({
         if (!nextFilters.tag) delete nextFilters.tag;
         if (!nextFilters.review_status) delete nextFilters.review_status;
 
-        router.get(route('projects.submissions.index', project.id), nextFilters, {
+        router.get(route('projects.submissions.index', project.slug), nextFilters, {
             preserveState: true,
             replace: true,
         });
@@ -187,7 +187,7 @@ export default function Submissions({
                         </p>
                     </div>
                     <Link
-                        href={route('projects.show', project.id)}
+                        href={route('projects.show', project.slug)}
                         className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700"
                     >
                         <ArrowLeft className="h-4 w-4" />

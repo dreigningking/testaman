@@ -32,7 +32,7 @@ interface Props {
     children: React.ReactNode;
     project?: any;
     userRole?: string;
-    allProjects?: Array<{ id: number; name: string; role: string }>;
+    allProjects?: Array<{ id: number; slug: string; name: string; role: string }>;
 }
 
 export default function Authenticated({
@@ -142,7 +142,7 @@ export default function Authenticated({
                                                         {allProjects.map((p) => (
                                                             <Link
                                                                 key={p.id}
-                                                                href={route('projects.show', p.id)}
+                                                                href={route('projects.show', p.slug)}
                                                                 onClick={() => setProjectDropdownOpen(false)}
                                                                 className={`flex items-center justify-between px-3 py-2 text-xs hover:bg-slate-800/80 transition-colors ${
                                                                     p.id === project.id ? 'text-indigo-400 font-bold bg-indigo-500/10' : 'text-slate-300'
@@ -168,7 +168,7 @@ export default function Authenticated({
                                         </>
                                     ) : (
                                         <Link
-                                            href={route('projects.show', project.id)}
+                                            href={route('projects.show', project.slug)}
                                             className="flex items-center space-x-2.5 bg-slate-900/80 hover:bg-slate-800 border border-slate-800 hover:border-slate-700 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-slate-200 shadow-inner transition-all"
                                         >
                                             <span className="max-w-[140px] truncate">{project.name}</span>
@@ -390,20 +390,22 @@ export default function Authenticated({
                 )}
 
                 {/* Unified Project Sub-Navigation */}
-                {project?.id && (
+                {project?.slug && (
                     <div className="border-t border-slate-800/60 bg-slate-950/60">
                         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                             <div aria-label="Project navigation" className="flex items-center gap-1 overflow-x-auto py-2">
                                 {[
-                                    { label: 'Overview', href: route('projects.show', project.id), active: route().current('projects.show'), icon: FolderKanban },
-                                    { label: 'Paths', href: route('projects.paths.index', project.id), active: route().current('projects.paths.*'), icon: PlayCircle },
-                                    { label: 'Pages', href: route('projects.pages.index', project.id), active: route().current('projects.pages.*'), icon: FileText },
-                                    { label: 'Submissions', href: route('projects.submissions.index', project.id), active: route().current('projects.submissions.*'), icon: FileText },
+                                    { label: 'Overview', href: route('projects.show', project.slug), active: route().current('projects.show'), icon: FolderKanban },
+                                    { label: 'Paths', href: route('projects.paths.index', project.slug), active: route().current('projects.paths.*'), icon: PlayCircle },
                                     ...(userRole !== 'TESTER'
-                                        ? [{ label: 'Issues', href: route('projects.issues.index', project.id), active: route().current('projects.issues.*') || route().current('issues.*'), icon: CheckSquare }]
+                                        ? [{ label: 'Pages', href: route('projects.pages.index', project.slug), active: route().current('projects.pages.*'), icon: FileText }]
                                         : []),
-                                    { label: 'Profiles', href: route('projects.test-profiles.index', project.id), active: route().current('projects.test-profiles.*'), icon: Smartphone },
-                                    { label: 'Members', href: route('projects.members.index', project.id), active: route().current('projects.members.*'), icon: Users },
+                                    { label: 'Submissions', href: route('projects.submissions.index', project.slug), active: route().current('projects.submissions.*'), icon: FileText },
+                                    ...(userRole !== 'TESTER'
+                                        ? [{ label: 'Issues', href: route('projects.issues.index', project.slug), active: route().current('projects.issues.*') || route().current('issues.*'), icon: CheckSquare }]
+                                        : []),
+                                    { label: 'Profiles', href: route('projects.test-profiles.index', project.slug), active: route().current('projects.test-profiles.*'), icon: Smartphone },
+                                    { label: 'Members', href: route('projects.members.index', project.slug), active: route().current('projects.members.*'), icon: Users },
                                 ].map(({ label, href, active, icon: Icon }) => (
                                     <Link
                                         key={label}

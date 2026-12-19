@@ -75,6 +75,7 @@ class DashboardController extends Controller
             ->take(5)
             ->map(fn (Project $project): array => [
                 'id' => $project->id,
+                'slug' => $project->slug,
                 'name' => $project->name,
                 'url' => $project->url,
                 'organization' => $project->organization?->name,
@@ -99,7 +100,7 @@ class DashboardController extends Controller
             })
             ->with([
                 'project' => fn (BelongsTo $query) => $query
-                    ->select('id', 'name', 'organization_id')
+                    ->select('id', 'slug', 'name', 'organization_id')
                     ->with([
                         'organization' => fn (BelongsTo $orgQuery) => $orgQuery
                             ->withCount(['projects', 'members'])
@@ -118,6 +119,7 @@ class DashboardController extends Controller
                 'id' => $submission->id,
                 'user_id' => $submission->user_id,
                 'project_id' => $submission->project_id,
+                'project_slug' => $submission->project->slug,
                 'project_name' => $submission->project->name,
                 'page_title' => $submission->page->title,
                 'tester_name' => $submission->user->name,

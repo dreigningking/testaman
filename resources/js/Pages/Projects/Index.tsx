@@ -18,6 +18,7 @@ import {
 
 interface Project {
     id: number;
+    slug: string;
     project_code: string;
     name: string;
     description?: string;
@@ -249,7 +250,7 @@ export default function Index({ projects, organizations, currentOrganizationId }
                                     </span>
 
                                     <Link
-                                        href={route('projects.show', project.id)}
+                                        href={route('projects.show', project.slug)}
                                         className="inline-flex items-center space-x-1.5 font-bold text-indigo-400 group-hover:text-indigo-300 bg-indigo-500/10 hover:bg-indigo-500/20 px-3 py-1.5 rounded-xl border border-indigo-500/20 transition-all"
                                     >
                                         <span>Dashboard</span>

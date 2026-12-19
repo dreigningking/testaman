@@ -35,6 +35,7 @@ interface ProfileMatch {
 
 interface MarketplaceProject {
     id: number;
+    slug: string;
     name: string;
     description?: string | null;
     url?: string | null;
@@ -57,6 +58,7 @@ interface Application {
     created_at: string;
     project: {
         id: number;
+        slug: string;
         name: string;
         organization?: { name: string } | null;
     };
@@ -118,7 +120,7 @@ export default function Index({ projects, testerProfiles, applications }: Props)
         const selection = getSelection(project);
         setSubmittingProjectId(project.id);
         router.post(
-            route('marketplace.apply', project.id),
+            route('marketplace.apply', project.slug),
             {
                 test_profile_id: selection.projectProfileId,
                 tester_profile_id: selection.testerProfileId,
@@ -376,7 +378,7 @@ export default function Index({ projects, testerProfiles, applications }: Props)
                                         )}
                                         {app.status === 'APPROVED' && app.has_project_access !== false && (
                                             <Link
-                                                href={route('projects.paths.index', app.project.id)}
+                                                href={route('projects.paths.index', app.project.slug)}
                                                 className="inline-flex items-center gap-1 font-semibold text-indigo-400 hover:text-indigo-300"
                                             >
                                                 <PlayCircle className="h-3.5 w-3.5" />

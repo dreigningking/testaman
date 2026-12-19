@@ -71,9 +71,16 @@ class EnsureActiveOrganizationSubscription
             return null;
         }
 
+        $projectParam = $route->parameter('project');
+        if ($projectParam instanceof Project) {
+            return $projectParam->loadMissing('organization')->organization;
+        }
+        if (is_string($projectParam) && $projectParam !== '') {
+            return Project::with('organization')->where('slug', $projectParam)->first()?->organization;
+        }
+
         foreach ([
             'organization' => fn (int|string $id) => Organization::find($id),
-            'project' => fn (int|string $id) => Project::with('organization')->find($id)?->organization,
             'session' => fn (int|string $id) => TestSession::with('project.organization')->find($id)?->project?->organization,
             'submission' => fn (int|string $id) => TestSubmission::with('project.organization')->find($id)?->project?->organization,
             'issue' => fn (int|string $id) => Issue::with('project.organization')->find($id)?->project?->organization,

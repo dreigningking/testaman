@@ -59,7 +59,7 @@ interface TestProfile {
 
 interface Props {
     profiles: TestProfile[];
-    project?: { id: number; name: string };
+    project?: { id: number; slug: string; name: string };
     userRole?: 'ADMIN' | 'TESTER' | 'DEVELOPER';
 }
 
@@ -215,7 +215,7 @@ export default function Index({ profiles, project, userRole }: Props) {
 
     const submitCreate = (e: React.FormEvent) => {
         e.preventDefault();
-        post(project ? route('projects.test-profiles.store', project.id) : route('test-profiles.store'), {
+        post(project ? route('projects.test-profiles.store', project.slug) : route('test-profiles.store'), {
             onSuccess: () => {
                 setCreateModalOpen(false);
                 reset();
@@ -228,7 +228,7 @@ export default function Index({ profiles, project, userRole }: Props) {
         if (!editingProfile) return;
         put(
             project
-                ? route('projects.test-profiles.update', [project.id, editingProfile.id])
+                ? route('projects.test-profiles.update', [project.slug, editingProfile.id])
                 : route('test-profiles.update', editingProfile.id),
             {
                 onSuccess: () => {
@@ -362,7 +362,7 @@ export default function Index({ profiles, project, userRole }: Props) {
                                                             if (confirm('Delete this test profile?')) {
                                                                 router.delete(
                                                                     project
-                                                                        ? route('projects.test-profiles.destroy', [project.id, profile.id])
+                                                                        ? route('projects.test-profiles.destroy', [project.slug, profile.id])
                                                                         : route('test-profiles.destroy', profile.id),
                                                                     { preserveScroll: true },
                                                                 );
@@ -457,7 +457,7 @@ export default function Index({ profiles, project, userRole }: Props) {
                                             </Link>
                                         ) : (
                                             <Link
-                                                href={project ? route('projects.paths.index', project.id) : route('marketplace.index')}
+                                                href={project ? route('projects.paths.index', project.slug) : route('marketplace.index')}
                                                 className="w-full inline-flex items-center justify-center space-x-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs py-2.5 rounded-xl border border-slate-700 transition-colors"
                                             >
                                                 <PlayCircle className="w-4 h-4 text-indigo-400" />

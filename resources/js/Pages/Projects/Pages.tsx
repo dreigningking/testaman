@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Head, router, useForm, Link } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import ImportPagesModal from '@/Components/ImportPagesModal';
 import { 
   FileText, 
   Plus, 
@@ -12,7 +13,8 @@ import {
   Layers, 
   X,
   HelpCircle,
-  CheckSquare
+  CheckSquare,
+  Sparkles
 } from 'lucide-react';
 
 interface Section {
@@ -31,6 +33,11 @@ interface IssueCounts {
     resolved: number;
 }
 
+interface SuggestedSection {
+    title: string;
+    description?: string | null;
+}
+
 interface PageItem {
     id: number;
     title: string;
@@ -39,6 +46,7 @@ interface PageItem {
     image?: string;
     instructions?: string;
     features?: string;
+    suggested_sections?: SuggestedSection[] | null;
     capture_preference: 'video' | 'screenshots';
     display_order: number;
     sections: Section[];
@@ -53,9 +61,12 @@ interface Props {
 
 export default function Pages({ project, pages, userRole }: Props) {
     const [createPageModalOpen, setCreatePageModalOpen] = useState(false);
+    const [importModalOpen, setImportModalOpen] = useState(false);
     const [editingPage, setEditingPage] = useState<PageItem | null>(null);
     const [sectionModalPage, setSectionModalPage] = useState<PageItem | null>(null);
     const [editingSection, setEditingSection] = useState<Section | null>(null);
+    const [selectedSuggestions, setSelectedSuggestions] = useState<Set<string>>(new Set());
+    const [bulkAddingSections, setBulkAddingSections] = useState(false);
 
     const { data: pageData, setData: setPageData, post: postPage, put: putPage, delete: deletePage, processing: pageProcessing, errors: pageErrors, reset: resetPage } = useForm({
         title: '',
@@ -76,7 +87,7 @@ export default function Pages({ project, pages, userRole }: Props) {
 
     const submitCreatePage = (e: React.FormEvent) => {
         e.preventDefault();
-        postPage(route('projects.pages.store', project.id), {
+        postPage(route('projects.pages.store', project.slug), {
             onSuccess: () => {
                 setCreatePageModalOpen(false);
                 resetPage();
@@ -87,7 +98,7 @@ export default function Pages({ project, pages, userRole }: Props) {
     const submitEditPage = (e: React.FormEvent) => {
         e.preventDefault();
         if (!editingPage) return;
-        putPage(route('projects.pages.update', [project.id, editingPage.id]), {
+        putPage(route('projects.pages.update', [project.slug, editingPage.id]), {
             onSuccess: () => {
                 setEditingPage(null);
                 setCreatePageModalOpen(false);
@@ -128,7 +139,7 @@ export default function Pages({ project, pages, userRole }: Props) {
             display_order: idx + 1,
         }));
 
-        router.post(route('projects.pages.reorder', project.id), { orders });
+        router.post(route('projects.pages.reorder', project.slug), { orders });
     };
 
     return (
@@ -149,17 +160,28 @@ export default function Pages({ project, pages, userRole }: Props) {
                     </div>
 
                     {canEdit && (
-                        <button
-                            onClick={() => {
-                                setEditingPage(null);
-                                resetPage();
-                                setCreatePageModalOpen(true);
-                            }}
-                            className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-500/25 transition-all"
-                        >
-                            <Plus className="w-4 h-4" />
-                            <span>Add New Page</span>
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <button
+                                type="button"
+                                onClick={() => setImportModalOpen(true)}
+                                className="inline-flex items-center space-x-2 bg-emerald-600/15 hover:bg-emerald-600/25 border border-emerald-500/30 text-emerald-300 font-semibold text-sm px-4 py-2.5 rounded-xl transition-all"
+                            >
+                                <Sparkles className="w-4 h-4" />
+                                <span>Import from Domain / URLs</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditingPage(null);
+                                    resetPage();
+                                    setCreatePageModalOpen(true);
+                                }}
+                                className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-500/25 transition-all"
+                            >
+                                <Plus className="w-4 h-4" />
+                                <span>Add New Page</span>
+                            </button>
+                        </div>
                     )}
                 </div>
 
@@ -243,7 +265,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={() => router.post(route('projects.pages.duplicate', [project.id, page.id]))}
+                                                    onClick={() => router.post(route('projects.pages.duplicate', [project.slug, page.id]))}
                                                     className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-400 hover:bg-slate-800"
                                                     title="Duplicate page"
                                                 >
@@ -252,7 +274,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                                 <button
                                                     onClick={() => {
                                                         if (confirm(`Delete page "${page.title}"?`)) {
-                                                            deletePage(route('projects.pages.destroy', [project.id, page.id]));
+                                                            deletePage(route('projects.pages.destroy', [project.slug, page.id]));
                                                         }
                                                     }}
                                                     className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800"
@@ -378,13 +400,24 @@ export default function Pages({ project, pages, userRole }: Props) {
                             Add pages in sequential order so testers can follow the structured testing workflow.
                         </p>
                         {canEdit && (
-                            <button
-                                onClick={() => setCreatePageModalOpen(true)}
-                                className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl"
-                            >
-                                <Plus className="w-4 h-4" />
-                                <span>Create First Page</span>
-                            </button>
+                            <div className="flex flex-wrap items-center justify-center gap-2.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setImportModalOpen(true)}
+                                    className="inline-flex items-center space-x-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl"
+                                >
+                                    <Sparkles className="w-4 h-4" />
+                                    <span>Import from Domain / URLs</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCreatePageModalOpen(true)}
+                                    className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl"
+                                >
+                                    <Plus className="w-4 h-4" />
+                                    <span>Create First Page</span>
+                                </button>
+                            </div>
                         )}
                     </div>
                 )}
@@ -498,75 +531,220 @@ export default function Pages({ project, pages, userRole }: Props) {
             )}
 
             {/* Add Section Modal */}
-            {sectionModalPage && (
-                <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
-                    <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-2xl p-6 space-y-4">
-                        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                            <h2 className="text-base font-bold text-white">{editingSection ? 'Edit' : 'Add'} Section on {sectionModalPage.title}</h2>
-                            <button onClick={() => setSectionModalPage(null)} className="text-slate-400 hover:text-white">
-                                <X className="w-5 h-5" />
-                            </button>
-                        </div>
+            {sectionModalPage && (() => {
+                const existingLower = new Set(
+                    sectionModalPage.sections.map((s) => s.title.trim().toLowerCase()),
+                );
+                const unusedSuggestions = !editingSection
+                    ? (sectionModalPage.suggested_sections ?? []).filter(
+                          (sug) => !existingLower.has(sug.title.trim().toLowerCase()),
+                      )
+                    : [];
 
-                        <form onSubmit={submitAddSection} className="space-y-4">
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-1">Section Title *</label>
-                                <input
-                                    type="text"
-                                    required
-                                    placeholder="e.g. Header Navigation Bar"
-                                    value={sectionData.title}
-                                    onChange={(e) => setSectionData('title', e.target.value)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
-                                />
-                                {sectionErrors.title && <p className="mt-1 text-xs text-rose-400">{sectionErrors.title}</p>}
-                            </div>
+                const toggleSuggestion = (title: string) => {
+                    setSelectedSuggestions((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(title)) {
+                            next.delete(title);
+                        } else {
+                            next.add(title);
+                        }
+                        return next;
+                    });
+                };
 
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-1">Description</label>
-                                <textarea
-                                    rows={2}
-                                    placeholder="Specific details about this section..."
-                                    value={sectionData.description}
-                                    onChange={(e) => setSectionData('description', e.target.value)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
-                                />
-                                {sectionErrors.description && <p className="mt-1 text-xs text-rose-400">{sectionErrors.description}</p>}
-                            </div>
+                const addSelectedSuggestions = () => {
+                    const chosen = unusedSuggestions
+                        .filter((sug) => selectedSuggestions.has(sug.title))
+                        .map((sug) => ({
+                            title: sug.title,
+                            description: sug.description ?? null,
+                        }));
+                    if (chosen.length === 0) return;
 
-                            <div>
-                                <label className="block text-xs font-semibold text-slate-300 mb-1">Features to discover</label>
-                                <textarea
-                                    rows={2}
-                                    value={sectionData.features}
-                                    onChange={(e) => setSectionData('features', e.target.value)}
-                                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
-                                />
-                                {sectionErrors.features && <p className="mt-1 text-xs text-rose-400">{sectionErrors.features}</p>}
-                            </div>
+                    setBulkAddingSections(true);
+                    router.post(
+                        route('sections.bulk-store', sectionModalPage.id),
+                        { sections: chosen },
+                        {
+                            preserveScroll: true,
+                            onSuccess: () => {
+                                setSelectedSuggestions(new Set());
+                                setSectionModalPage(null);
+                                setEditingSection(null);
+                                resetSection();
+                            },
+                            onFinish: () => setBulkAddingSections(false),
+                        },
+                    );
+                };
 
-                            <div className="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+                return (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm overflow-y-auto">
+                        <div className="my-auto max-h-[90vh] overflow-y-auto bg-slate-900 border border-slate-800 w-full max-w-lg rounded-2xl p-6 space-y-4">
+                            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+                                <h2 className="text-base font-bold text-white">{editingSection ? 'Edit' : 'Add'} Section on {sectionModalPage.title}</h2>
                                 <button
                                     type="button"
                                     onClick={() => {
                                         setSectionModalPage(null);
                                         setEditingSection(null);
+                                        setSelectedSuggestions(new Set());
                                     }}
-                                    className="px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white"
+                                    className="text-slate-400 hover:text-white"
                                 >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="submit"
-                                    disabled={sectionProcessing}
-                                    className="px-5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
-                                >
-                                    {editingSection ? 'Update Section' : 'Save Section'}
+                                    <X className="w-5 h-5" />
                                 </button>
                             </div>
-                        </form>
+
+                            {unusedSuggestions.length > 0 && (
+                                <div className="space-y-2.5 rounded-2xl border border-indigo-500/25 bg-indigo-500/5 p-4">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="flex items-center gap-1.5 text-xs font-bold text-indigo-300">
+                                            <Sparkles className="h-3.5 w-3.5" />
+                                            <span>Detected Sections from Page ({unusedSuggestions.length})</span>
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setSelectedSuggestions(
+                                                    selectedSuggestions.size === unusedSuggestions.length
+                                                        ? new Set()
+                                                        : new Set(unusedSuggestions.map((s) => s.title)),
+                                                )
+                                            }
+                                            className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300"
+                                        >
+                                            {selectedSuggestions.size === unusedSuggestions.length ? 'Clear All' : 'Select All'}
+                                        </button>
+                                    </div>
+                                    <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1">
+                                        {unusedSuggestions.map((sug) => {
+                                            const isChecked = selectedSuggestions.has(sug.title);
+                                            return (
+                                                <div
+                                                    key={sug.title}
+                                                    className="flex items-start justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/70 px-3 py-2 text-xs"
+                                                >
+                                                    <label className="flex flex-1 cursor-pointer items-start gap-2 min-w-0">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={isChecked}
+                                                            onChange={() => toggleSuggestion(sug.title)}
+                                                            className="mt-0.5 rounded border-slate-700 bg-slate-900 text-indigo-600"
+                                                        />
+                                                        <div className="min-w-0">
+                                                            <p className="font-semibold text-slate-200 truncate">{sug.title}</p>
+                                                            {sug.description && (
+                                                                <p className="text-[11px] text-slate-400 line-clamp-1">{sug.description}</p>
+                                                            )}
+                                                        </div>
+                                                    </label>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setSectionData({
+                                                                title: sug.title,
+                                                                description: sug.description || '',
+                                                                features: '',
+                                                            })
+                                                        }
+                                                        className="shrink-0 text-[10px] font-semibold text-indigo-400 hover:text-indigo-300"
+                                                    >
+                                                        Edit below
+                                                    </button>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                    <div className="flex justify-end">
+                                        <button
+                                            type="button"
+                                            disabled={bulkAddingSections || selectedSuggestions.size === 0}
+                                            onClick={addSelectedSuggestions}
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-40"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" />
+                                            <span>
+                                                {bulkAddingSections
+                                                    ? 'Adding…'
+                                                    : `Add Selected (${selectedSuggestions.size})`}
+                                            </span>
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+
+                            <form onSubmit={submitAddSection} className="space-y-4">
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                                        {unusedSuggestions.length > 0 ? 'Or add a custom section title *' : 'Section Title *'}
+                                    </label>
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder="e.g. Header Navigation Bar"
+                                        value={sectionData.title}
+                                        onChange={(e) => setSectionData('title', e.target.value)}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
+                                    />
+                                    {sectionErrors.title && <p className="mt-1 text-xs text-rose-400">{sectionErrors.title}</p>}
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-300 mb-1">Description</label>
+                                    <textarea
+                                        rows={2}
+                                        placeholder="Specific details about this section..."
+                                        value={sectionData.description}
+                                        onChange={(e) => setSectionData('description', e.target.value)}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
+                                    />
+                                    {sectionErrors.description && <p className="mt-1 text-xs text-rose-400">{sectionErrors.description}</p>}
+                                </div>
+
+                                <div>
+                                    <label className="block text-xs font-semibold text-slate-300 mb-1">Features to discover</label>
+                                    <textarea
+                                        rows={2}
+                                        value={sectionData.features}
+                                        onChange={(e) => setSectionData('features', e.target.value)}
+                                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
+                                    />
+                                    {sectionErrors.features && <p className="mt-1 text-xs text-rose-400">{sectionErrors.features}</p>}
+                                </div>
+
+                                <div className="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setSectionModalPage(null);
+                                            setEditingSection(null);
+                                            setSelectedSuggestions(new Set());
+                                        }}
+                                        className="px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white"
+                                    >
+                                        Cancel
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={sectionProcessing}
+                                        className="px-5 py-2 rounded-xl text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white"
+                                    >
+                                        {editingSection ? 'Update Section' : 'Save Section'}
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
                     </div>
-                </div>
+                );
+            })()}
+
+            {importModalOpen && (
+                <ImportPagesModal
+                    project={project}
+                    onClose={() => setImportModalOpen(false)}
+                />
             )}
         </AuthenticatedLayout>
     );

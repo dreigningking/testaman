@@ -189,7 +189,7 @@ class ProjectController extends Controller
 
         $project = $result;
 
-        return redirect()->route('projects.show', $project->id)->with('success', 'Project created successfully!');
+        return redirect()->route('projects.show', $project)->with('success', 'Project created successfully!');
     }
 
     public function show(Request $request, Project $project): Response
@@ -264,6 +264,7 @@ class ProjectController extends Controller
             ->filter(fn (Project $item): bool => $item->organization?->hasActiveSubscription() ?? true)
             ->map(fn (Project $item): array => [
                 'id' => $item->id,
+                'slug' => $item->slug,
                 'name' => $item->name,
                 'role' => $projectMemberships->get($item->id)?->role ?? 'ADMIN',
             ])

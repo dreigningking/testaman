@@ -5,13 +5,15 @@ namespace App\Http\Controllers;
 use App\Mail\WorkspaceInvitationMail;
 use App\Models\ActivityLog;
 use App\Models\Invitation;
-use App\Models\Notification;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\Project;
 use App\Models\ProjectMember;
 use App\Models\ProjectTesterApplication;
 use App\Models\User;
+use App\Notifications\ProjectInvitation;
+use App\Notifications\TesterApplicationApproved;
+use App\Notifications\TesterApplicationRejected;
 use App\Services\OrganizationSeatService;
 use App\Services\SubscriptionExpiryService;
 use App\Services\TestProfileMatcher;
@@ -156,12 +158,11 @@ class ProjectMemberController extends Controller
 
         // Only notify verified accounts in-app to prevent unverified email squatting
         if ($existingMember && $existingMember->hasVerifiedEmail()) {
-            Notification::create([
-                'user_id' => $existingMember->id,
-                'title' => 'Project Invitation',
-                'message' => "You have been invited to join {$project->name} as a {$validated['role']}.",
-                'link' => route('project-invitations.show', $token),
-            ]);
+            (new ProjectInvitation(
+                $project->name,
+                $validated['role'],
+                route('project-invitations.show', $token),
+            ))->sendTo($existingMember->id);
         }
 
         ActivityLog::create([
@@ -410,12 +411,10 @@ class ProjectMemberController extends Controller
                 $seatService->invalidatePendingInvitations($organization);
             }
 
-            Notification::create([
-                'user_id' => $lockedApplication->user_id,
-                'title' => 'Tester Application Approved',
-                'message' => "Your application to test {$project->name} was approved.",
-                'link' => route('projects.paths.index', $project->id),
-            ]);
+            (new TesterApplicationApproved(
+                $project->name,
+                route('projects.paths.index', $project),
+            ))->sendTo($lockedApplication->user_id);
 
             ActivityLog::create([
                 'project_id' => $project->id,
@@ -479,12 +478,10 @@ class ProjectMemberController extends Controller
                 'reviewed_at' => now(),
             ]);
 
-            Notification::create([
-                'user_id' => $lockedApplication->user_id,
-                'title' => 'Tester Application Update',
-                'message' => "Your application to test {$project->name} was not approved.",
-                'link' => route('marketplace.index'),
-            ]);
+            (new TesterApplicationRejected(
+                $project->name,
+                route('marketplace.index'),
+            ))->sendTo($lockedApplication->user_id);
 
             return true;
         });

@@ -257,11 +257,11 @@ class OrganizationSubscriptionTest extends TestCase
         ]);
 
         $this->actingAs($admin)
-            ->get(route('projects.show', $project->id))
+            ->get(route('projects.show', $project))
             ->assertOk();
 
         $subscription->update(['current_period_end' => now()->subMinute()]);
-        $this->get(route('projects.show', $project->id))
+        $this->get(route('projects.show', $project))
             ->assertRedirect(route('organizations.subscription.show', $organization->id));
 
         $this->get(route('organizations.subscription.show', $organization->id))
@@ -312,10 +312,10 @@ class OrganizationSubscriptionTest extends TestCase
         $this->assertSame(1, app(SubscriptionExpiryService::class)->synchronizeDueSubscriptions());
 
         $this->actingAs($admin)
-            ->get(route('projects.show', $projects[0]->id))
+            ->get(route('projects.show', $projects[0]))
             ->assertRedirect(route('organizations.subscription.show', $organization->id));
 
-        $this->delete(route('projects.destroy', $projects[0]->id))
+        $this->delete(route('projects.destroy', $projects[0]))
             ->assertRedirect(route('organizations.subscription.show', $organization->id));
 
         $this->get(route('organizations.members.index', $organization->id))
@@ -326,7 +326,7 @@ class OrganizationSubscriptionTest extends TestCase
         $this->delete(route('organizations.members.destroy', [$organization->id, $memberSubscription->id]))
             ->assertRedirect();
 
-        $this->get(route('projects.show', $projects[1]->id))->assertOk();
+        $this->get(route('projects.show', $projects[1]))->assertOk();
         $this->assertSame('active', $freeSubscription->fresh()->status);
         $this->assertSame('expired', $organization->subscriptions()
             ->where('provider', 'paystack')
@@ -363,7 +363,7 @@ class OrganizationSubscriptionTest extends TestCase
 
         $this->actingAs($member)
             ->post(route('project-invitations.accept', $invitation->token))
-            ->assertRedirect(route('projects.show', $project->id));
+            ->assertRedirect(route('projects.show', $project));
 
         $this->assertDatabaseHas('project_members', [
             'project_id' => $project->id,

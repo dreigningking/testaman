@@ -66,8 +66,8 @@ interface PageProgress {
 }
 
 interface Props {
-    project: { id: number; name: string };
-    path: { id: number; name: string };
+    project: { id: number; slug: string; name: string };
+    path: { id: number; slug: string; name: string };
     userRole: 'ADMIN' | 'TESTER' | 'DEVELOPER';
     projectProfile: any;
     testerProfile?: any | null;
@@ -212,7 +212,7 @@ export default function PathWorkspace({
         }
 
         router.get(
-            route('projects.paths.workspace', [project.id, path.id]),
+            route('projects.paths.workspace', [project.slug, path.slug]),
             {
                 test_profile_id: projectProfile.id,
                 ...(testerProfile?.id ? { tester_profile_id: testerProfile.id } : {}),
@@ -511,8 +511,8 @@ export default function PathWorkspace({
         setFormError(null);
 
         enqueueSubmissionUpload({
-            projectId: project.id,
-            pathId: path.id,
+            projectSlug: project.slug,
+            pathSlug: path.slug,
             pageId: currentPage.id,
             pageTitle: currentPage.title,
             testProfileId: projectProfile.id,
@@ -611,11 +611,11 @@ export default function PathWorkspace({
                     <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
                         <div className="space-y-1.5">
                             <Link
-                                href={route('projects.paths.index', project.id)}
+                                href={route('projects.paths.show', [project.slug, path.slug])}
                                 className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400 hover:text-indigo-300"
                             >
                                 <ArrowLeft className="h-3.5 w-3.5" />
-                                <span>Back to Testing Paths</span>
+                                <span>Back to {path.name}</span>
                             </Link>
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                                 <span className="text-[11px] font-bold uppercase tracking-wider text-indigo-400 bg-indigo-500/10 px-2.5 py-0.5 rounded-md border border-indigo-500/20">

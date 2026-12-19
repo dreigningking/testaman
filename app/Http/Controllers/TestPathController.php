@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Notification;
 use App\Models\OrganizationMember;
 use App\Models\Page;
 use App\Models\Project;
@@ -12,6 +11,7 @@ use App\Models\TestPath;
 use App\Models\TestProfile;
 use App\Models\TestSubmission;
 use App\Models\TestSubmissionAttachment;
+use App\Notifications\NewTestingPathAdded;
 use App\Services\TestProfileMatcher;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -22,13 +22,44 @@ use Inertia\Response;
 
 class TestPathController extends Controller
 {
-    public function index(Request $request, Project $project, TestProfileMatcher $matcher): Response
+    public function index(Request $request, Project $project): Response
     {
+        $user = $request->user();
         $userRole = $this->projectRole($request, $project);
+
+        $paths = TestPath::query()
+            ->where('project_id', $project->id)
+            ->withCount([
+                'pages',
+                'submissions as user_tests_count' => fn ($query) => $query->where('user_id', $user->id),
+            ])
+            ->orderBy('id')
+            ->get();
+
+        return Inertia::render('Projects/Paths', [
+            'project' => $project,
+            'userRole' => $userRole,
+            'paths' => $paths,
+            'profilesCount' => TestProfile::where('project_id', $project->id)->count(),
+        ]);
+    }
+
+    public function show(
+        Request $request,
+        Project $project,
+        TestPath $path,
+        TestProfileMatcher $matcher,
+    ): Response {
+        $user = $request->user();
+        $userRole = $this->projectRole($request, $project);
+        $this->ensurePathBelongsToProject($path, $project);
+
+        $path->load('pages');
+
         $projectProfiles = TestProfile::where('project_id', $project->id)
             ->orderBy('device_type')
             ->get();
-        $testerProfiles = TesterProfile::where('user_id', $request->user()->id)
+        $testerProfiles = TesterProfile::where('user_id', $user->id)
             ->latest()
             ->get();
 
@@ -46,17 +77,37 @@ class TestPathController extends Controller
             ];
         }
 
-        return Inertia::render('Projects/Paths', [
+        $submissionStatsRows = TestSubmission::query()
+            ->where('project_id', $project->id)
+            ->where('test_path_id', $path->id)
+            ->where('user_id', $user->id)
+            ->selectRaw('test_profile_id, COUNT(*) as tests_count, COUNT(DISTINCT page_id) as pages_tested_count')
+            ->groupBy('test_profile_id')
+            ->get()
+            ->keyBy('test_profile_id');
+
+        $profileTestStats = [];
+        foreach ($projectProfiles as $required) {
+            $row = $submissionStatsRows->get($required->id);
+            $profileTestStats[$required->id] = [
+                'tests_count' => (int) ($row->tests_count ?? 0),
+                'pages_tested_count' => (int) ($row->pages_tested_count ?? 0),
+            ];
+        }
+
+        $pages = in_array($userRole, ['ADMIN', 'DEVELOPER'], true)
+            ? $project->pages()->orderBy('display_order')->get(['id', 'title', 'capture_preference'])
+            : collect();
+
+        return Inertia::render('Projects/PathShow', [
             'project' => $project,
+            'path' => $path,
             'userRole' => $userRole,
-            'paths' => TestPath::with('pages')
-                ->where('project_id', $project->id)
-                ->orderBy('id')
-                ->get(),
-            'pages' => $project->pages()->orderBy('display_order')->get(),
+            'pages' => $pages,
             'profiles' => $projectProfiles,
             'testerProfiles' => $testerProfiles,
             'profileMatches' => $profileMatches,
+            'profileTestStats' => $profileTestStats,
         ]);
     }
 
@@ -76,14 +127,14 @@ class TestPathController extends Controller
 
         $pages = $path->pages()->get();
         if ($pages->isEmpty()) {
-            return redirect()->route('projects.paths.index', $project->id)
+            return redirect()->route('projects.paths.show', [$project, $path])
                 ->withErrors(['error' => 'Add at least one page to this testing path before opening it.']);
         }
 
         $testProfileId = $request->integer('test_profile_id');
         $projectProfile = TestProfile::where('project_id', $project->id)->find($testProfileId);
         if (! $projectProfile) {
-            return redirect()->route('projects.paths.index', $project->id)
+            return redirect()->route('projects.paths.show', [$project, $path])
                 ->withErrors(['test_profile_id' => 'Choose a valid project test profile before opening this path.']);
         }
 
@@ -95,13 +146,13 @@ class TestPathController extends Controller
 
         if ($userRole === 'TESTER' || $testerProfile !== null) {
             if (! $testerProfile) {
-                return redirect()->route('projects.paths.index', $project->id)
+                return redirect()->route('projects.paths.show', [$project, $path])
                     ->withErrors(['tester_profile_id' => 'Select one of your matching device profiles before opening this path.']);
             }
 
             $mismatches = $matcher->mismatchReasons($projectProfile, $testerProfile);
             if ($mismatches !== []) {
-                return redirect()->route('projects.paths.index', $project->id)
+                return redirect()->route('projects.paths.show', [$project, $path])
                     ->withErrors(['tester_profile_id' => implode(' ', $mismatches)]);
             }
         }
@@ -206,20 +257,12 @@ class TestPathController extends Controller
             ->reject(fn (int $userId): bool => $userId === $request->user()->id)
             ->values();
 
-        $now = now();
-        $rows = $recipientIds->map(fn (int $userId): array => [
-            'user_id' => $userId,
-            'title' => 'New Testing Path Added',
-            'message' => "{$request->user()->name} added testing path \"{$path->name}\" to {$project->name}.",
-            'is_read' => false,
-            'link' => route('projects.paths.index', $project->id),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ])->all();
-
-        if ($rows !== []) {
-            Notification::insert($rows);
-        }
+        (new NewTestingPathAdded(
+            $request->user()->name,
+            $path->name,
+            $project->name,
+            route('projects.paths.show', [$project, $path]),
+        ))->sendToMany($recipientIds);
 
         return redirect()->back()->with('success', 'Testing path created.');
     }
@@ -244,13 +287,44 @@ class TestPathController extends Controller
         $this->ensurePathBelongsToProject($path, $project);
         $path->delete();
 
-        return redirect()->back()->with('success', 'Testing path deleted.');
+        return redirect()->route('projects.paths.index', $project)->with('success', 'Testing path deleted.');
     }
 
     public function attachPage(Request $request, Project $project, TestPath $path): RedirectResponse
     {
         $this->projectEditor($request, $project);
         $this->ensurePathBelongsToProject($path, $project);
+
+        if ($request->has('page_ids')) {
+            $validated = $request->validate([
+                'page_ids' => ['required', 'array', 'min:1', 'max:100'],
+                'page_ids.*' => ['required', 'integer', 'distinct', Rule::exists('pages', 'id')->where('project_id', $project->id)],
+            ]);
+
+            $addedCount = DB::transaction(function () use ($path, $validated): int {
+                $existingIds = $path->pages()->pluck('pages.id')->flip()->all();
+                $maxOrder = (int) ($path->pages()->max('test_path_pages.display_order') ?? 0);
+                $added = 0;
+
+                foreach ($validated['page_ids'] as $pageId) {
+                    $id = (int) $pageId;
+                    if (isset($existingIds[$id])) {
+                        continue;
+                    }
+                    $maxOrder++;
+                    $path->pages()->attach($id, ['display_order' => $maxOrder]);
+                    $added++;
+                }
+
+                return $added;
+            });
+
+            if ($addedCount === 0) {
+                return redirect()->back()->withErrors(['page_id' => 'All selected pages are already in this path.']);
+            }
+
+            return redirect()->back()->with('success', $addedCount === 1 ? 'Page added to path.' : "{$addedCount} pages added to path.");
+        }
 
         $validated = $request->validate([
             'page_id' => ['required', 'integer', Rule::exists('pages', 'id')->where('project_id', $project->id)],

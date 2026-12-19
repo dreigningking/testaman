@@ -112,20 +112,30 @@ Route::middleware(['auth', 'verified', 'organization.subscription.active'])->gro
     // Pages & Sections
     Route::get('/projects/{project}/paths', [TestPathController::class, 'index'])->name('projects.paths.index');
     Route::post('/projects/{project}/paths', [TestPathController::class, 'store'])->name('projects.paths.store');
-    Route::put('/projects/{project}/paths/{path}', [TestPathController::class, 'update'])->name('projects.paths.update');
-    Route::delete('/projects/{project}/paths/{path}', [TestPathController::class, 'destroy'])->name('projects.paths.destroy');
-    Route::post('/projects/{project}/paths/{path}/pages', [TestPathController::class, 'attachPage'])->name('projects.paths.pages.attach');
-    Route::put('/projects/{project}/paths/{path}/pages/reorder', [TestPathController::class, 'reorderPages'])->name('projects.paths.pages.reorder');
-    Route::delete('/projects/{project}/paths/{path}/pages/{page}', [TestPathController::class, 'detachPage'])->name('projects.paths.pages.detach');
+    Route::scopeBindings()->group(function () {
+        Route::get('/projects/{project}/paths/{path}', [TestPathController::class, 'show'])->name('projects.paths.show');
+        Route::put('/projects/{project}/paths/{path}', [TestPathController::class, 'update'])->name('projects.paths.update');
+        Route::delete('/projects/{project}/paths/{path}', [TestPathController::class, 'destroy'])->name('projects.paths.destroy');
+        Route::post('/projects/{project}/paths/{path}/pages', [TestPathController::class, 'attachPage'])->name('projects.paths.pages.attach');
+        Route::put('/projects/{project}/paths/{path}/pages/reorder', [TestPathController::class, 'reorderPages'])->name('projects.paths.pages.reorder');
+        Route::delete('/projects/{project}/paths/{path}/pages/{page}', [TestPathController::class, 'detachPage'])->name('projects.paths.pages.detach');
+        Route::get('/projects/{project}/paths/{path}/workspace', [TestPathController::class, 'workspace'])->name('projects.paths.workspace');
+        Route::post('/projects/{project}/paths/{path}/submissions', [TestSubmissionController::class, 'storeFromPath'])->name('projects.paths.submissions.store');
+    });
 
     Route::get('/projects/{project}/pages', [PageController::class, 'index'])->name('projects.pages.index');
     Route::post('/projects/{project}/pages', [PageController::class, 'store'])->name('projects.pages.store');
     Route::put('/projects/{project}/pages/{page}', [PageController::class, 'update'])->name('projects.pages.update');
     Route::post('/projects/{project}/pages/{page}/duplicate', [PageController::class, 'duplicate'])->name('projects.pages.duplicate');
+    Route::post('/projects/{project}/pages/discover', [PageController::class, 'discover'])
+        ->middleware('throttle:30,1')
+        ->name('projects.pages.discover');
+    Route::post('/projects/{project}/pages/bulk-import', [PageController::class, 'bulkImport'])->name('projects.pages.bulk-import');
     Route::post('/projects/{project}/pages/reorder', [PageController::class, 'reorder'])->name('projects.pages.reorder');
     Route::delete('/projects/{project}/pages/{page}', [PageController::class, 'destroy'])->name('projects.pages.destroy');
 
     Route::post('/pages/{page}/sections', [SectionController::class, 'store'])->name('sections.store');
+    Route::post('/pages/{page}/sections/bulk', [SectionController::class, 'bulkStore'])->name('sections.bulk-store');
     Route::put('/sections/{section}', [SectionController::class, 'update'])->name('sections.update');
     Route::post('/sections/{section}/duplicate', [SectionController::class, 'duplicate'])->name('sections.duplicate');
     Route::delete('/sections/{section}', [SectionController::class, 'destroy'])->name('sections.destroy');
@@ -140,10 +150,8 @@ Route::middleware(['auth', 'verified', 'organization.subscription.active'])->gro
     Route::put('/test-profiles/{profile}', [TestProfileController::class, 'update'])->name('test-profiles.update');
     Route::delete('/test-profiles/{profile}', [TestProfileController::class, 'destroy'])->name('test-profiles.destroy');
 
-    // Test Sessions, Path Workspace & Submissions
-    Route::get('/projects/{project}/paths/{path}/workspace', [TestPathController::class, 'workspace'])->name('projects.paths.workspace');
+    // Test Sessions & Submissions
     Route::post('/projects/{project}/submissions/upload-chunk', [TestSubmissionController::class, 'uploadChunk'])->name('projects.submissions.upload-chunk');
-    Route::post('/projects/{project}/paths/{path}/submissions', [TestSubmissionController::class, 'storeFromPath'])->name('projects.paths.submissions.store');
     Route::post('/projects/{project}/test-sessions/start', [TestSessionController::class, 'start'])->name('test-sessions.start');
     Route::get('/test-sessions/{session}/runner', [TestSessionController::class, 'runner'])->name('test-sessions.runner');
     Route::post('/test-sessions/{session}/navigate', [TestSessionController::class, 'navigate'])->name('test-sessions.navigate');

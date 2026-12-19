@@ -58,7 +58,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
 
     const submitEditProject = (event: React.FormEvent) => {
         event.preventDefault();
-        editForm.put(route('projects.update', project.id), {
+        editForm.put(route('projects.update', project.slug), {
             onSuccess: () => setEditModalOpen(false),
         });
     };
@@ -104,7 +104,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                         {userRole === 'ADMIN' && (
                             <>
                                 <Link
-                                    href={route('projects.pages.index', project.id)}
+                                    href={route('projects.pages.index', project.slug)}
                                     className="inline-flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
                                 >
                                     <FileText className="w-4 h-4 text-indigo-400" />
@@ -112,7 +112,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                                 </Link>
 
                                 <Link
-                                    href={route('projects.members.index', project.id)}
+                                    href={route('projects.members.index', project.slug)}
                                     className="inline-flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
                                 >
                                     <Users className="w-4 h-4 text-purple-400" />
@@ -142,7 +142,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                                     type="button"
                                     onClick={() => {
                                         if (confirm(`Delete "${project.name}" and all its pages, paths, sessions, and issues? This cannot be undone.`)) {
-                                            router.delete(route('projects.destroy', project.id));
+                                            router.delete(route('projects.destroy', project.slug));
                                         }
                                     }}
                                     className="inline-flex items-center space-x-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold px-4 py-2.5 rounded-xl border border-rose-500/30 transition-colors"
@@ -155,7 +155,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
 
                         {(userRole === 'TESTER' || userRole === 'ADMIN') && (
                             <Link
-                                href={route('projects.paths.index', project.id)}
+                                href={route('projects.paths.index', project.slug)}
                                 className="inline-flex items-center space-x-2 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-400 text-white text-xs font-semibold px-5 py-2.5 rounded-xl shadow-lg shadow-indigo-500/25 transition-all"
                             >
                                 <PlayCircle className="w-4 h-4" />
@@ -165,7 +165,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
 
                         {(userRole === 'ADMIN' || userRole === 'DEVELOPER') && (
                             <Link
-                                href={route('projects.test-profiles.index', project.id)}
+                                href={route('projects.test-profiles.index', project.slug)}
                                 className="inline-flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
                             >
                                 <Smartphone className="w-4 h-4 text-purple-400" />
@@ -175,7 +175,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
 
                         {userRole === 'DEVELOPER' && (
                             <Link
-                                href={route('projects.issues.index', project.id)}
+                                href={route('projects.issues.index', project.slug)}
                                 className="inline-flex items-center space-x-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold px-5 py-2.5 rounded-xl shadow-lg shadow-amber-500/20 transition-all"
                             >
                                 <Code2 className="w-4 h-4" />
@@ -184,7 +184,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                         )}
 
                         <Link
-                            href={route('projects.submissions.index', project.id)}
+                            href={route('projects.submissions.index', project.slug)}
                             className="inline-flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
                         >
                             <FileText className="w-4 h-4 text-emerald-400" />
@@ -266,7 +266,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                             <span>Issues Resolution Status</span>
                         </h2>
                         <Link
-                            href={route('projects.issues.index', project.id)}
+                            href={route('projects.issues.index', project.slug)}
                             className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center space-x-1"
                         >
                             <span>View All Issues</span>

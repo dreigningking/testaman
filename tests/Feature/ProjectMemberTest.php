@@ -31,12 +31,12 @@ class ProjectMemberTest extends TestCase
             'role' => 'DEVELOPER',
         ]);
 
-        $this->actingAs($tester)->post(route('projects.members.invite', $project->id), [
+        $this->actingAs($tester)->post(route('projects.members.invite', $project), [
             'email' => 'new-tester@example.com',
             'role' => 'TESTER',
         ])->assertForbidden();
 
-        $this->actingAs($tester)->patch(route('projects.members.role', [$project->id, $membershipToChange->id]), [
+        $this->actingAs($tester)->patch(route('projects.members.role', [$project, $membershipToChange->id]), [
             'role' => 'ADMIN',
         ])->assertForbidden();
 
@@ -64,7 +64,7 @@ class ProjectMemberTest extends TestCase
         ]);
 
         $this->actingAs($admin)
-            ->patch(route('projects.members.role', [$project->id, $foreignMembership->id]), [
+            ->patch(route('projects.members.role', [$project, $foreignMembership->id]), [
                 'role' => 'ADMIN',
             ])
             ->assertNotFound();
@@ -85,8 +85,8 @@ class ProjectMemberTest extends TestCase
             ->firstOrFail();
 
         $this->actingAs($admin)
-            ->from(route('projects.members.index', $project->id))
-            ->patch(route('projects.members.role', [$project->id, $adminMembership->id]), [
+            ->from(route('projects.members.index', $project))
+            ->patch(route('projects.members.role', [$project, $adminMembership->id]), [
                 'role' => 'TESTER',
             ])
             ->assertSessionHasErrors('role');

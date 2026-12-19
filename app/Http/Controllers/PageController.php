@@ -4,13 +4,17 @@ namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
 use App\Models\IssueAttachment;
-use App\Models\Notification;
 use App\Models\OrganizationMember;
 use App\Models\Page;
 use App\Models\Project;
 use App\Models\ProjectMember;
 use App\Models\Section;
 use App\Models\TestSubmissionAttachment;
+use App\Notifications\InAppDatabaseNotification;
+use App\Notifications\NewProjectPageAdded;
+use App\Notifications\ProjectPagesImported;
+use App\Services\SitePageDiscoveryService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,44 +22,33 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use InvalidArgumentException;
 
 class PageController extends Controller
 {
     public function index(Request $request, Project $project): Response
     {
-        $userRole = $project->effectiveRoleFor($request->user());
-        if ($userRole === null) {
-            abort(404);
-        }
+        $userRole = $this->projectEditor($request, $project);
 
-        $isReviewer = in_array($userRole, ['ADMIN', 'DEVELOPER'], true);
-
-        $pagesQuery = Page::with('sections')
-            ->where('project_id', $project->id)
-            ->orderBy('display_order', 'asc');
-
-        if ($isReviewer) {
-            $pagesQuery->withCount([
+        $pages = Page::with('sections')
+            ->withCount([
                 'issues as total_issues_count',
                 'issues as pending_issues_count' => fn ($query) => $query->where('status', 'PENDING'),
                 'issues as assigned_issues_count' => fn ($query) => $query->where('status', 'ASSIGNED'),
                 'issues as in_progress_issues_count' => fn ($query) => $query->where('status', 'IN_PROGRESS'),
                 'issues as resolved_issues_count' => fn ($query) => $query->where('status', 'RESOLVED'),
-            ]);
-        }
-
-        $pages = $pagesQuery
+            ])
+            ->where('project_id', $project->id)
+            ->orderBy('display_order', 'asc')
             ->get()
-            ->map(function (Page $page) use ($isReviewer): Page {
-                if ($isReviewer) {
-                    $page->issue_counts = [
-                        'total' => $page->total_issues_count,
-                        'pending' => $page->pending_issues_count,
-                        'assigned' => $page->assigned_issues_count,
-                        'in_progress' => $page->in_progress_issues_count,
-                        'resolved' => $page->resolved_issues_count,
-                    ];
-                }
+            ->map(function (Page $page): Page {
+                $page->issue_counts = [
+                    'total' => $page->total_issues_count,
+                    'pending' => $page->pending_issues_count,
+                    'assigned' => $page->assigned_issues_count,
+                    'in_progress' => $page->in_progress_issues_count,
+                    'resolved' => $page->resolved_issues_count,
+                ];
 
                 return $page;
             });
@@ -65,6 +58,180 @@ class PageController extends Controller
             'pages' => $pages,
             'userRole' => $userRole,
         ]);
+    }
+
+    public function discover(
+        Request $request,
+        Project $project,
+        SitePageDiscoveryService $discoveryService,
+    ): JsonResponse {
+        $this->projectEditor($request, $project);
+
+        $mode = $request->input('mode', 'crawl');
+
+        try {
+            if ($mode === 'urls') {
+                $validated = $request->validate([
+                    'urls' => ['required', 'array', 'min:1', 'max:100'],
+                    'urls.*' => ['required', 'string', 'max:2048'],
+                    'fetch_metadata' => ['sometimes', 'boolean'],
+                ]);
+
+                $pages = $discoveryService->inspectUrls(
+                    $project,
+                    $validated['urls'],
+                    (bool) ($validated['fetch_metadata'] ?? true),
+                );
+
+                return response()->json([
+                    'crawl_id' => null,
+                    'pages' => $pages,
+                    'total_scanned' => count($pages),
+                    'max_pages' => 100,
+                    'remaining_queued' => 0,
+                    'has_more' => false,
+                ]);
+            }
+
+            if ($request->filled('crawl_id')) {
+                $validated = $request->validate([
+                    'crawl_id' => ['required', 'string', 'max:64'],
+                    'batch_size' => ['sometimes', 'integer', 'min:5', 'max:30'],
+                ]);
+
+                $result = $discoveryService->continueScan(
+                    $request->user()->id,
+                    $project,
+                    $validated['crawl_id'],
+                    isset($validated['batch_size']) ? (int) $validated['batch_size'] : null,
+                );
+
+                return response()->json($result);
+            }
+
+            $validated = $request->validate([
+                'url' => ['required', 'string', 'max:2048'],
+                'batch_size' => ['sometimes', 'integer', 'min:5', 'max:30'],
+                'max_pages' => ['sometimes', 'integer', 'min:10', 'max:100'],
+            ]);
+
+            $result = $discoveryService->startScan(
+                $request->user()->id,
+                $project,
+                $validated['url'],
+                (int) ($validated['batch_size'] ?? 25),
+                (int) ($validated['max_pages'] ?? 100),
+            );
+
+            return response()->json($result);
+        } catch (InvalidArgumentException $exception) {
+            return response()->json([
+                'message' => $exception->getMessage(),
+                'errors' => ['url' => [$exception->getMessage()]],
+            ], 422);
+        }
+    }
+
+    public function bulkImport(
+        Request $request,
+        Project $project,
+        SitePageDiscoveryService $discoveryService,
+    ): RedirectResponse {
+        $this->projectEditor($request, $project);
+
+        $validated = $request->validate([
+            'capture_preference' => ['required', 'in:video,screenshots'],
+            'pages' => ['required', 'array', 'min:1', 'max:100'],
+            'pages.*.title' => ['required', 'string', 'max:255'],
+            'pages.*.url' => ['nullable', 'url:http,https', 'max:2048'],
+            'pages.*.description' => ['nullable', 'string', 'max:2000'],
+            'pages.*.image' => ['nullable', 'url:http,https', 'max:2048'],
+            'pages.*.features' => ['nullable', 'string', 'max:2000'],
+            'pages.*.instructions' => ['nullable', 'string', 'max:5000'],
+            'pages.*.suggested_sections' => ['nullable', 'array', 'max:30'],
+            'pages.*.suggested_sections.*.title' => ['required', 'string', 'max:255'],
+            'pages.*.suggested_sections.*.description' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $createdCount = DB::transaction(function () use ($project, $validated, $discoveryService): int {
+            $existingNormalized = [];
+            foreach ($project->pages()->whereNotNull('url')->pluck('url') as $existingUrl) {
+                $normalized = $discoveryService->normalizeUrl((string) $existingUrl);
+                if ($normalized !== null) {
+                    $existingNormalized[$normalized] = true;
+                }
+            }
+
+            $maxOrder = (int) (Page::where('project_id', $project->id)->max('display_order') ?? 0);
+            $created = 0;
+
+            foreach ($validated['pages'] as $item) {
+                $url = $item['url'] ?? null;
+                if (is_string($url) && $url !== '') {
+                    $normalized = $discoveryService->normalizeUrl($url);
+                    if ($normalized !== null) {
+                        if (isset($existingNormalized[$normalized])) {
+                            continue;
+                        }
+                        $existingNormalized[$normalized] = true;
+                        $url = $normalized;
+                    }
+                }
+
+                $suggested = [];
+                foreach ($item['suggested_sections'] ?? [] as $sec) {
+                    $secTitle = trim((string) ($sec['title'] ?? ''));
+                    if ($secTitle !== '') {
+                        $suggested[] = [
+                            'title' => $secTitle,
+                            'description' => isset($sec['description']) && trim((string) $sec['description']) !== ''
+                                ? trim((string) $sec['description'])
+                                : null,
+                        ];
+                    }
+                }
+
+                $maxOrder++;
+                Page::create([
+                    'project_id' => $project->id,
+                    'title' => trim($item['title']),
+                    'url' => $url ?: null,
+                    'description' => $item['description'] ?? null,
+                    'image' => $item['image'] ?? null,
+                    'features' => $item['features'] ?? null,
+                    'instructions' => $item['instructions'] ?? null,
+                    'suggested_sections' => $suggested !== [] ? $suggested : null,
+                    'capture_preference' => $validated['capture_preference'],
+                    'display_order' => $maxOrder,
+                ]);
+                $created++;
+            }
+
+            return $created;
+        });
+
+        if ($createdCount === 0) {
+            return redirect()->back()->with('status', 'All selected pages were already present in this project.');
+        }
+
+        ActivityLog::create([
+            'project_id' => $project->id,
+            'user_id' => $request->user()->id,
+            'message' => "Imported {$createdCount} page(s) into project",
+        ]);
+
+        $this->notifyProjectMembers(
+            $project,
+            $request->user()->id,
+            new ProjectPagesImported(
+                $request->user()->name,
+                $createdCount,
+                $project->name,
+                route('projects.paths.index', $project),
+            ),
+        );
+
+        return redirect()->back()->with('success', "Imported {$createdCount} page(s) successfully.");
     }
 
     public function store(Request $request, Project $project): RedirectResponse
@@ -104,9 +271,12 @@ class PageController extends Controller
         $this->notifyProjectMembers(
             $project,
             $request->user()->id,
-            'New Page Added',
-            "{$request->user()->name} added page \"{$page->title}\" to {$project->name}.",
-            route('projects.pages.index', $project->id),
+            new NewProjectPageAdded(
+                $request->user()->name,
+                $page->title,
+                $project->name,
+                route('projects.pages.index', $project),
+            ),
         );
 
         return redirect()->back()->with('success', 'Page created successfully.');
@@ -245,9 +415,7 @@ class PageController extends Controller
     private function notifyProjectMembers(
         Project $project,
         int $actorId,
-        string $title,
-        string $message,
-        string $link,
+        InAppDatabaseNotification $notification,
     ): void {
         $orgManagerIds = $project->organization_id !== null
             ? OrganizationMember::query()
@@ -264,20 +432,7 @@ class PageController extends Controller
             ->reject(fn (int $userId): bool => $userId === $actorId)
             ->values();
 
-        $now = now();
-        $rows = $recipientIds->map(fn (int $userId): array => [
-            'user_id' => $userId,
-            'title' => $title,
-            'message' => $message,
-            'is_read' => false,
-            'link' => $link,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ])->all();
-
-        if ($rows !== []) {
-            Notification::insert($rows);
-        }
+        $notification->sendToMany($recipientIds);
     }
 
     private function ensurePageBelongsToProject(Page $page, Project $project): void

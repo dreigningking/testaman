@@ -145,7 +145,7 @@ class MarketplaceTest extends TestCase
         // Mismatched profile rejected
         $this->actingAs($tester)
             ->from(route('marketplace.index'))
-            ->post(route('marketplace.apply', $openProject->id), [
+            ->post(route('marketplace.apply', $openProject), [
                 'test_profile_id' => $windowsProfile->id,
                 'tester_profile_id' => $macPersonal->id,
             ])
@@ -157,7 +157,7 @@ class MarketplaceTest extends TestCase
 
         $this->actingAs($tester)
             ->from(route('marketplace.index'))
-            ->post(route('marketplace.apply', $fullProject->id), [
+            ->post(route('marketplace.apply', $fullProject), [
                 'test_profile_id' => $fullProjectProfile->id,
                 'tester_profile_id' => $windowsPersonal->id,
             ])
@@ -185,7 +185,7 @@ class MarketplaceTest extends TestCase
 
         // 1. Tester applies -> PENDING and admin notified
         $this->actingAs($tester)
-            ->post(route('marketplace.apply', $project->id), [
+            ->post(route('marketplace.apply', $project), [
                 'test_profile_id' => $projectProfile->id,
                 'tester_profile_id' => $testerProfile->id,
                 'message' => 'Experienced QA on Windows Chrome.',
@@ -200,7 +200,7 @@ class MarketplaceTest extends TestCase
 
         // 2. Admin approves -> org MEMBER + project TESTER created and tester notified
         $this->actingAs($admin)
-            ->post(route('projects.applications.approve', [$project->id, $application->id]))
+            ->post(route('projects.applications.approve', [$project, $application->id]))
             ->assertRedirect();
 
         $application->refresh();
@@ -221,14 +221,14 @@ class MarketplaceTest extends TestCase
         );
 
         // 3. Second tester applies and Admin rejects
-        $this->actingAs($secondTester)->post(route('marketplace.apply', $project->id), [
+        $this->actingAs($secondTester)->post(route('marketplace.apply', $project), [
             'test_profile_id' => $projectProfile->id,
             'tester_profile_id' => $secondProfile->id,
         ]);
         $secondApp = ProjectTesterApplication::where('user_id', $secondTester->id)->firstOrFail();
 
         $this->actingAs($admin)
-            ->post(route('projects.applications.reject', [$project->id, $secondApp->id]))
+            ->post(route('projects.applications.reject', [$project, $secondApp->id]))
             ->assertRedirect();
 
         $secondApp->refresh();
@@ -239,7 +239,7 @@ class MarketplaceTest extends TestCase
         ]);
 
         // 4. Third tester applies and withdraws
-        $this->actingAs($thirdTester)->post(route('marketplace.apply', $project->id), [
+        $this->actingAs($thirdTester)->post(route('marketplace.apply', $project), [
             'test_profile_id' => $projectProfile->id,
             'tester_profile_id' => $thirdProfile->id,
         ]);
@@ -272,11 +272,11 @@ class MarketplaceTest extends TestCase
         $testerProfile = $this->createPersonalProfile($tester);
 
         $this->actingAs($tester)
-            ->post(route('marketplace.apply', $project->id), [
+            ->post(route('marketplace.apply', $project), [
                 'test_profile_id' => $projectProfile->id,
                 'tester_profile_id' => $testerProfile->id,
             ])
-            ->assertRedirect(route('projects.paths.index', $project->id));
+            ->assertRedirect(route('projects.paths.index', $project));
 
         $this->assertDatabaseHas('project_tester_applications', [
             'project_id' => $project->id,
@@ -302,7 +302,7 @@ class MarketplaceTest extends TestCase
 
         $this->actingAs($lateTester)
             ->from(route('marketplace.index'))
-            ->post(route('marketplace.apply', $project->id), [
+            ->post(route('marketplace.apply', $project), [
                 'test_profile_id' => $projectProfile->id,
                 'tester_profile_id' => $lateProfile->id,
             ])
@@ -327,7 +327,7 @@ class MarketplaceTest extends TestCase
         $projectProfile = $this->createProjectProfile($project, $admin);
         $testerProfile = $this->createPersonalProfile($tester);
 
-        $this->actingAs($tester)->post(route('marketplace.apply', $project->id), [
+        $this->actingAs($tester)->post(route('marketplace.apply', $project), [
             'test_profile_id' => $projectProfile->id,
             'tester_profile_id' => $testerProfile->id,
         ]);
@@ -337,8 +337,8 @@ class MarketplaceTest extends TestCase
         $this->fillOrganizationSeats($organization, 2);
 
         $this->actingAs($admin)
-            ->from(route('projects.members.index', $project->id))
-            ->post(route('projects.applications.approve', [$project->id, $application->id]))
+            ->from(route('projects.members.index', $project))
+            ->post(route('projects.applications.approve', [$project, $application->id]))
             ->assertSessionHasErrors('application');
 
         $application->refresh();
@@ -370,7 +370,7 @@ class MarketplaceTest extends TestCase
             'browser' => 'Chrome',
         ]);
 
-        $this->actingAs($tester)->post(route('marketplace.apply', $project->id), [
+        $this->actingAs($tester)->post(route('marketplace.apply', $project), [
             'test_profile_id' => $projectProfile->id,
             'tester_profile_id' => $testerProfile->id,
         ])->assertRedirect();
@@ -381,8 +381,8 @@ class MarketplaceTest extends TestCase
         $testerProfile->update(['operating_system' => 'macOS']);
 
         $this->actingAs($admin)
-            ->from(route('projects.members.index', $project->id))
-            ->post(route('projects.applications.approve', [$project->id, $application->id]))
+            ->from(route('projects.members.index', $project))
+            ->post(route('projects.applications.approve', [$project, $application->id]))
             ->assertSessionHasErrors('application');
 
         $application->refresh();

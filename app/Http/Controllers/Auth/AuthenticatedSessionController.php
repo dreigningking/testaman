@@ -28,6 +28,7 @@ class AuthenticatedSessionController extends Controller
         return Inertia::render('Auth/Login', [
             'canResetPassword' => Route::has('password.request'),
             'status' => session('status'),
+            'demoLoginEnabled' => app()->isLocal(),
             'invitationToken' => $invitation?->token,
             'invitationEmail' => $invitation?->email,
             'projectInvitationToken' => $projectInvitation?->token,

@@ -5,9 +5,11 @@ import { ArrowRight, Building2, FolderKanban, MessageSquareText } from 'lucide-r
 interface OrganizationSummary {
     id: number;
     name: string;
+    logo?: string | null;
     role: string;
     projects_count: number;
     members_count: number;
+    has_active_subscription?: boolean;
 }
 
 interface ProjectSummary {
@@ -40,7 +42,7 @@ export default function Dashboard({ organizations, projects, submissions, curren
     return (
         <AuthenticatedLayout
             header={
-                <h2 className="text-xl font-semibold leading-tight text-gray-800 dark:text-gray-200">
+                <h2 className="text-xl font-semibold leading-tight text-white">
                     Dashboard
                 </h2>
             }
@@ -65,14 +67,27 @@ export default function Dashboard({ organizations, projects, submissions, curren
                                     {organizations.map((organization) => (
                                         <li key={organization.id}>
                                             <Link
-                                                href={route('projects.index', { organization_id: organization.id })}
+                                                href={
+                                                    organization.has_active_subscription === false
+                                                        ? route('organizations.subscription.show', organization.id)
+                                                        : route('projects.index', { organization_id: organization.id })
+                                                }
                                                 className="flex items-center justify-between rounded-xl bg-slate-950/60 p-4 transition hover:bg-slate-800"
                                             >
-                                                <div>
-                                                    <p className="font-semibold text-white">{organization.name}</p>
-                                                    <p className="mt-1 text-xs text-slate-400">
-                                                        {organization.projects_count} projects · {organization.members_count} members
-                                                    </p>
+                                                <div className="flex items-center gap-3 min-w-0">
+                                                    {organization.logo ? (
+                                                        <img src={organization.logo} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" />
+                                                    ) : (
+                                                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-300">
+                                                            <Building2 className="h-4 w-4" />
+                                                        </div>
+                                                    )}
+                                                    <div className="min-w-0">
+                                                        <p className="truncate font-semibold text-white">{organization.name}</p>
+                                                        <p className="mt-1 text-xs text-slate-400">
+                                                            {organization.projects_count} projects · {organization.members_count} members
+                                                        </p>
+                                                    </div>
                                                 </div>
                                                 <span className="text-xs uppercase text-indigo-300">{organization.role}</span>
                                             </Link>

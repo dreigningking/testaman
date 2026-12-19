@@ -13,6 +13,7 @@ class Issue extends Model
         'issue_code',
         'project_id',
         'test_session_id',
+        'test_submission_id',
         'reported_by_id',
         'assigned_to_id',
         'page_id',
@@ -24,6 +25,13 @@ class Issue extends Model
         'resolved_at',
     ];
 
+    protected function casts(): array
+    {
+        return [
+            'resolved_at' => 'datetime',
+        ];
+    }
+
     public function project()
     {
         return $this->belongsTo(Project::class);
@@ -32,6 +40,11 @@ class Issue extends Model
     public function testSession()
     {
         return $this->belongsTo(TestSession::class);
+    }
+
+    public function testSubmission()
+    {
+        return $this->belongsTo(TestSubmission::class);
     }
 
     public function reportedBy()

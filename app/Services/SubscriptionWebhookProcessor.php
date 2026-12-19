@@ -68,6 +68,28 @@ class SubscriptionWebhookProcessor
                 ->firstOrFail();
 
             $this->assertPaymentMatchesSubscription($subscription, $event);
+
+            // Idempotency guard: if verification already activated this exact checkout, do not re-process dates or resend emails.
+            $incomingReference = $event['checkout_reference'] ?? null;
+            if ($subscription->status === 'active'
+                && ($event['status'] ?? null) === 'active'
+                && is_string($incomingReference)
+                && $incomingReference !== ''
+                && $incomingReference === $subscription->checkout_reference) {
+                $metadataChanges = [];
+                if (is_string($event['provider_subscription_id'] ?? null) && $subscription->provider_subscription_id === null) {
+                    $metadataChanges['provider_subscription_id'] = $event['provider_subscription_id'];
+                }
+                if (is_string($event['provider_management_token'] ?? null) && $subscription->provider_management_token === null) {
+                    $metadataChanges['provider_management_token'] = $event['provider_management_token'];
+                }
+                if ($metadataChanges !== []) {
+                    $subscription->update($metadataChanges);
+                }
+
+                return;
+            }
+
             $upgradeSource = null;
             if ($subscription->upgrade_from_subscription_id !== null
                 && ($event['status'] ?? null) === 'active') {
@@ -77,9 +99,12 @@ class SubscriptionWebhookProcessor
                     ->lockForUpdate()
                     ->firstOrFail();
 
+                $subscription->loadMissing('plan');
+
                 if ($upgradeSource->organization_id !== $subscription->organization_id
-                    || $upgradeSource->plan->slug !== 'starter'
-                    || $subscription->plan()->value('slug') !== 'growth') {
+                    || $upgradeSource->plan->is_free
+                    || $subscription->plan->is_free
+                    || $subscription->plan->sort_order <= $upgradeSource->plan->sort_order) {
                     throw new RuntimeException('The confirmed subscription upgrade does not match the eligible plan change.');
                 }
 

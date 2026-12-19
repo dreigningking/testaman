@@ -22,6 +22,7 @@ interface Props {
     isInvitee: boolean;
     existingAccount: boolean;
     errors: Record<string, string>;
+    successMessage?: string | null;
     flash?: { success?: string };
 }
 
@@ -31,6 +32,7 @@ export default function Accept({
     isInvitee,
     existingAccount,
     errors,
+    successMessage,
     flash,
 }: Props) {
     const acceptForm = useForm({ invitation_token: invitation.token });
@@ -87,9 +89,9 @@ export default function Accept({
                     </p>
                 </div>
 
-                {flash?.success && (
+                {(successMessage || flash?.success) && (
                     <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-300">
-                        {flash.success}
+                        {successMessage ?? flash?.success}
                     </p>
                 )}
 

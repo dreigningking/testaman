@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { 
   Users, 
@@ -11,7 +11,8 @@ import {
   Ban,
   Trash2, 
   Clock, 
-  X
+  X,
+  CheckCircle2
 } from 'lucide-react';
 
 interface Member {
@@ -36,20 +37,50 @@ interface Invitation {
     invited_by?: { name: string };
 }
 
+interface TesterApplication {
+    id: number;
+    message?: string | null;
+    created_at: string;
+    user: { id: number; name: string; email: string };
+    project_profile: { name?: string | null; device_type: string; operating_system: string; browser?: string | null };
+    tester_profile: {
+        name?: string | null;
+        device_type: string;
+        operating_system: string;
+        browser?: string | null;
+        screen_width?: number | null;
+        screen_height?: number | null;
+    };
+}
+
 interface Props {
     project: any;
     members: Member[];
     invitations: Invitation[];
+    applications?: TesterApplication[];
     userRole: 'ADMIN' | 'TESTER' | 'DEVELOPER';
 }
 
-export default function Members({ project, members, invitations, userRole }: Props) {
+export default function Members({ project, members, invitations, applications = [], userRole }: Props) {
+    const pageErrors = (usePage().props.errors ?? {}) as Record<string, string>;
+    const actionError = pageErrors.application || pageErrors.invitation || pageErrors.error || pageErrors.role;
     const [inviteModalOpen, setInviteModalOpen] = useState(false);
 
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
         email: '',
         role: 'TESTER',
     });
+
+    const openInviteModal = () => {
+        reset();
+        clearErrors();
+        setInviteModalOpen(true);
+    };
+
+    const closeInviteModal = () => {
+        setInviteModalOpen(false);
+        clearErrors();
+    };
 
     const submitInvite = (e: React.FormEvent) => {
         e.preventDefault();
@@ -79,13 +110,81 @@ export default function Members({ project, members, invitations, userRole }: Pro
                     </div>
 
                     {userRole === 'ADMIN' && <button
-                        onClick={() => setInviteModalOpen(true)}
+                        onClick={openInviteModal}
                         className="inline-flex items-center space-x-2 bg-gradient-to-r from-indigo-500 to-indigo-600 hover:from-indigo-600 hover:to-indigo-700 text-white font-semibold text-sm px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-500/25 transition-all duration-200 hover:scale-[1.02] active:scale-[0.98]"
                     >
                         <UserPlus className="w-4 h-4" />
                         <span>Invite Team Member</span>
                     </button>}
                 </div>
+
+                {actionError && (
+                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
+                        {actionError}
+                    </div>
+                )}
+
+                {userRole === 'ADMIN' && applications.length > 0 && (
+                    <div className="bg-slate-900/60 border border-indigo-500/30 rounded-3xl overflow-hidden shadow-xl space-y-4 p-6">
+                        <h2 className="text-base font-bold text-white flex items-center space-x-2">
+                            <UserCheck className="w-5 h-5 text-emerald-400" />
+                            <span>Pending Tester Applications ({applications.length})</span>
+                        </h2>
+
+                        <div className="divide-y divide-slate-800/60">
+                            {applications.map((app) => (
+                                <div key={app.id} className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+                                    <div className="space-y-1">
+                                        <p className="font-bold text-white">
+                                            {app.user.name} <span className="font-mono font-normal text-slate-400">({app.user.email})</span>
+                                        </p>
+                                        <p className="text-slate-300">
+                                            Matched Profile: <strong className="text-indigo-300">{app.project_profile.name || `${app.project_profile.device_type} · ${app.project_profile.operating_system}`}</strong>
+                                        </p>
+                                        <p className="text-slate-400">
+                                            Tester Device: {app.tester_profile.device_type} · {app.tester_profile.operating_system}
+                                            {app.tester_profile.browser ? ` · ${app.tester_profile.browser}` : ''}
+                                            {app.tester_profile.screen_width && app.tester_profile.screen_height
+                                                ? ` (${app.tester_profile.screen_width}×${app.tester_profile.screen_height}px)`
+                                                : ''}
+                                        </p>
+                                        {app.message && <p className="text-slate-300 italic">“{app.message}”</p>}
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                router.post(
+                                                    route('projects.applications.approve', [project.id, app.id]),
+                                                    {},
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                                        >
+                                            <CheckCircle2 className="w-3.5 h-3.5" />
+                                            <span>Approve</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                router.post(
+                                                    route('projects.applications.reject', [project.id, app.id]),
+                                                    {},
+                                                    { preserveScroll: true },
+                                                )
+                                            }
+                                            className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-500/20"
+                                        >
+                                            <X className="w-3.5 h-3.5" />
+                                            <span>Reject</span>
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                )}
 
                 {/* Members Table */}
                 <div className="bg-slate-900/60 border border-slate-800 rounded-3xl overflow-hidden shadow-xl space-y-4 p-6">
@@ -246,7 +345,7 @@ export default function Members({ project, members, invitations, userRole }: Pro
                                 <UserPlus className="w-5 h-5 text-indigo-400" />
                                 <span>Invite Team Member</span>
                             </h2>
-                            <button onClick={() => setInviteModalOpen(false)} className="text-slate-400 hover:text-white">
+                            <button onClick={closeInviteModal} className="text-slate-400 hover:text-white">
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
@@ -272,16 +371,17 @@ export default function Members({ project, members, invitations, userRole }: Pro
                                     onChange={(e) => setData('role', e.target.value as any)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 >
-                                    <option value="TESTER">Tester (Creates test profiles, runs test sessions, reports issues)</option>
-                                    <option value="DEVELOPER">Developer (Views assigned issues, updates status, marks resolved)</option>
+                                    <option value="TESTER">Tester (Runs test sessions, records walkthroughs, submits tagged observations)</option>
+                                    <option value="DEVELOPER">Developer (Reviews submissions, raises & resolves assigned issues)</option>
                                     <option value="ADMIN">Project Admin (Full management access)</option>
                                 </select>
+                                {errors.role && <p className="text-rose-400 text-xs mt-1">{errors.role}</p>}
                             </div>
 
                             <div className="pt-3 border-t border-slate-800 flex justify-end space-x-2">
                                 <button
                                     type="button"
-                                    onClick={() => setInviteModalOpen(false)}
+                                    onClick={closeInviteModal}
                                     className="px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white"
                                 >
                                     Cancel

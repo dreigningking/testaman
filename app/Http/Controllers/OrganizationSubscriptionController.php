@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Country;
+use App\Models\Currency;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\OrganizationSubscription;
@@ -140,13 +141,16 @@ class OrganizationSubscriptionController extends Controller
                 ->get()
                 ->map(function (SubscriptionPlan $plan) use ($currency, $gatewayResolver, $subscription): array {
                     $price = $currency
-                        ? $plan->prices->firstWhere('currency_id', $currency->id)
+                        ? ($plan->prices->firstWhere('currency_id', $currency->id)
+                            ?? (! $plan->is_free
+                                ? $plan->prices->first(fn (SubscriptionPlanPrice $item): bool => $item->currency->currency_code === 'USD')
+                                : null))
                         : null;
                     $upgradeAmountMinor = $subscription
                         && $subscription->provider !== 'free'
                         && $subscription->isEntitled()
-                        && $subscription->plan->slug === 'starter'
-                        && $plan->slug === 'growth'
+                        && ! $plan->is_free
+                        && $plan->sort_order > $subscription->plan->sort_order
                         && $price
                         && $price->currency_id === $subscription->price?->currency_id
                             ? $this->proratedUpgradeAmount($subscription, $price)
@@ -324,11 +328,7 @@ class OrganizationSubscriptionController extends Controller
             return back()->withErrors(['plan' => 'Select an available paid plan.']);
         }
 
-        $price = $plan->prices()
-            ->where('currency_id', $organization->country->billing_currency_id)
-            ->where('is_active', true)
-            ->with('currency')
-            ->first();
+        $price = $this->resolvePlanPrice($plan, $organization->country->billing_currency_id);
         if (! $price) {
             return back()->withErrors(['plan' => 'This plan has no configured price in the organization’s billing currency.']);
         }
@@ -339,7 +339,7 @@ class OrganizationSubscriptionController extends Controller
             ]);
         }
 
-        $gateway = $gatewayResolver->forCurrency($organization->country->billingCurrency);
+        $gateway = $gatewayResolver->forCurrency($price->currency);
         if ($autoRenew && ! $gateway->supportsAutomaticRenewalCurrency($price->currency->currency_code)) {
             return back()->withErrors([
                 'auto_renew' => 'Automatic renewal is not available in this billing currency.',
@@ -350,7 +350,7 @@ class OrganizationSubscriptionController extends Controller
             ->with(['plan', 'price'])
             ->first();
         if ($currentSubscription && $currentSubscription->provider !== 'free' && $currentSubscription->isEntitled()) {
-            if ($currentSubscription->provider !== $organization->country->billingCurrency->payment_gateway) {
+            if ($currentSubscription->provider !== $price->currency->payment_gateway) {
                 return back()->withErrors(['billing' => 'The active subscription provider does not match the organization’s billing currency.']);
             }
 
@@ -382,11 +382,22 @@ class OrganizationSubscriptionController extends Controller
 
                     if ($pendingUpgrade->checkout_reference !== null
                         && ! $pendingUpgrade->checkout_expires_at?->isFuture()) {
-                        $pendingUpgrade->increment('checkout_attempt');
-                        $pendingUpgrade->update([
-                            'checkout_url' => null,
-                            'checkout_expires_at' => null,
-                        ]);
+                        $pendingUpgrade = DB::transaction(function () use ($pendingUpgrade): OrganizationSubscription {
+                            $lockedUpgrade = OrganizationSubscription::whereKey($pendingUpgrade->id)
+                                ->lockForUpdate()
+                                ->firstOrFail();
+
+                            if ($lockedUpgrade->checkout_reference !== null
+                                && ! $lockedUpgrade->checkout_expires_at?->isFuture()) {
+                                $lockedUpgrade->increment('checkout_attempt');
+                                $lockedUpgrade->update([
+                                    'checkout_url' => null,
+                                    'checkout_expires_at' => null,
+                                ]);
+                            }
+
+                            return $lockedUpgrade->fresh();
+                        });
                     }
 
                     try {
@@ -408,9 +419,11 @@ class OrganizationSubscriptionController extends Controller
                     return Inertia::location($checkoutUrl);
                 }
 
-                if ($currentSubscription->plan->slug !== 'starter' || $plan->slug !== 'growth') {
+                if ($currentSubscription->plan->is_free
+                    || $plan->is_free
+                    || $plan->sort_order <= $currentSubscription->plan->sort_order) {
                     return back()->withErrors([
-                        'plan' => 'Only Starter-to-Growth upgrades are available during an active billing period.',
+                        'plan' => 'Only upgrades to a higher-tier plan are available during an active billing period.',
                     ]);
                 }
 
@@ -444,7 +457,9 @@ class OrganizationSubscriptionController extends Controller
                         ->firstOrFail();
 
                     if ($lockedSource->organization_id !== $lockedOrganization->id
-                        || $lockedSource->plan->slug !== 'starter'
+                        || $lockedSource->plan->is_free
+                        || $plan->is_free
+                        || $plan->sort_order <= $lockedSource->plan->sort_order
                         || ! $lockedSource->isEntitled()
                         || $lockedSource->upgradeAttempts()->where('status', 'pending')->exists()
                         || $lockedOrganization->subscriptions()->where('status', 'pending')->exists()) {
@@ -557,6 +572,9 @@ class OrganizationSubscriptionController extends Controller
 
             $renewalSource = $lockedOrganization->subscriptions()
                 ->where('provider', '!=', 'free')
+                ->where(fn ($query) => $query
+                    ->whereNotNull('current_period_start')
+                    ->orWhereNotNull('current_period_end'))
                 ->whereIn('status', ['active', 'past_due', 'expired', 'cancelled'])
                 ->latest('id')
                 ->first();
@@ -681,6 +699,20 @@ class OrganizationSubscriptionController extends Controller
             return back()->withErrors(['billing' => 'There is no cancellable subscription to resume.']);
         }
 
+        if ($subscription->provider_subscription_id && $subscription->provider_management_token) {
+            try {
+                $gatewayResolver->forProvider($subscription->provider)->setAutoRenew($subscription, true);
+            } catch (HttpClientException|RuntimeException $exception) {
+                Log::warning('Organization subscription auto-renewal could not be resumed at gateway.', [
+                    'organization_id' => $organization->id,
+                    'subscription_id' => $subscription->id,
+                    'exception' => $exception::class,
+                ]);
+
+                return back()->withErrors(['billing' => 'Auto-renewal could not be resumed. Please try again.']);
+            }
+        }
+
         $subscription->update([
             'auto_renew' => true,
             'cancel_at_period_end' => false,
@@ -691,30 +723,31 @@ class OrganizationSubscriptionController extends Controller
         return back()->with('success', 'Auto-renewal has been resumed.');
     }
 
-    public function billingPortal(
-        Request $request,
-        Organization $organization,
-        BillingGatewayResolver $gatewayResolver,
-    ): SymfonyResponse {
-        $this->authorizeBilling($request, $organization);
-        $provider = $organization->currentSubscription()->value('provider');
+    private function resolvePlanPrice(SubscriptionPlan $plan, int $billingCurrencyId): ?SubscriptionPlanPrice
+    {
+        $price = $plan->prices()
+            ->where('currency_id', $billingCurrencyId)
+            ->where('is_active', true)
+            ->with('currency')
+            ->first();
 
-        if (! $provider || $provider === 'free') {
-            return back()->withErrors(['billing' => 'There is no active paid billing account.']);
+        if ($price || $plan->is_free) {
+            return $price;
         }
 
-        try {
-            return Inertia::location(
-                $gatewayResolver->forProvider($provider)->createBillingPortalSession($organization),
-            );
-        } catch (HttpClientException|RuntimeException $exception) {
-            Log::warning('Organization billing portal could not be opened.', [
-                'organization_id' => $organization->id,
-                'exception' => $exception::class,
-            ]);
+        $usdCurrencyId = Currency::query()
+            ->where('currency_code', 'USD')
+            ->value('id');
 
-            return back()->withErrors(['billing' => 'The billing portal could not be opened. Please try again.']);
+        if (! $usdCurrencyId) {
+            return null;
         }
+
+        return $plan->prices()
+            ->where('currency_id', $usdCurrencyId)
+            ->where('is_active', true)
+            ->with('currency')
+            ->first();
     }
 
     private function proratedUpgradeAmount(

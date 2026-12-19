@@ -3,10 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ProfileUpdateRequest;
+use App\Models\Organization;
+use App\Models\Project;
+use App\Models\ProjectMember;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -51,9 +55,54 @@ class ProfileController extends Controller
 
         $user = $request->user();
 
-        Auth::logout();
+        $blocked = DB::transaction(function () use ($user): bool {
+            $ownsOrganizations = Organization::query()
+                ->where('created_by_id', $user->id)
+                ->exists();
 
-        $user->delete();
+            $ownsSharedProjects = Project::query()
+                ->where('created_by_id', $user->id)
+                ->whereHas('members', fn ($query) => $query->where('user_id', '!=', $user->id))
+                ->exists();
+
+            $adminProjectIds = ProjectMember::query()
+                ->where('user_id', $user->id)
+                ->where('role', 'ADMIN')
+                ->pluck('project_id');
+
+            $isSoleProjectAdmin = false;
+            if ($adminProjectIds->isNotEmpty()) {
+                $projectsWithOtherAdmins = ProjectMember::query()
+                    ->whereIn('project_id', $adminProjectIds)
+                    ->where('role', 'ADMIN')
+                    ->where('user_id', '!=', $user->id)
+                    ->distinct()
+                    ->pluck('project_id');
+
+                $soleIds = $adminProjectIds->diff($projectsWithOtherAdmins);
+                if ($soleIds->isNotEmpty()) {
+                    $isSoleProjectAdmin = ProjectMember::query()
+                        ->whereIn('project_id', $soleIds)
+                        ->where('user_id', '!=', $user->id)
+                        ->exists();
+                }
+            }
+
+            if ($ownsOrganizations || $ownsSharedProjects || $isSoleProjectAdmin) {
+                return true;
+            }
+
+            Auth::logout();
+            $user->delete();
+
+            return false;
+        });
+
+        if ($blocked) {
+            return Redirect::back()->withErrors([
+                'password' => 'Delete your owned organizations and transfer or remove shared projects before deleting your account.',
+            ]);
+        }
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();

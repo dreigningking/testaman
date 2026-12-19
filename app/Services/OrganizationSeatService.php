@@ -10,14 +10,24 @@ class OrganizationSeatService
 {
     public function memberLimit(Organization $organization): int
     {
-        $subscription = $organization->currentSubscription()->with('plan')->first();
+        $subscription = $organization->relationLoaded('currentSubscription')
+            ? $organization->getRelation('currentSubscription')
+            : $organization->currentSubscription()->with('plan')->first();
+
+        if ($subscription && ! $subscription->relationLoaded('plan')) {
+            $subscription->load('plan');
+        }
 
         return $subscription?->isEntitled() ? $subscription->plan->member_limit : 0;
     }
 
     public function isFull(Organization $organization): bool
     {
-        return $organization->members()->count() >= $this->memberLimit($organization);
+        $memberCount = $organization->getAttribute('members_count') !== null
+            ? (int) $organization->getAttribute('members_count')
+            : $organization->members()->count();
+
+        return $memberCount >= $this->memberLimit($organization);
     }
 
     public function invalidatePendingInvitations(Organization $organization): void

@@ -1829,6 +1829,57 @@ class OrganizationSubscriptionTest extends TestCase
         $this->assertNotNull($subscription->fresh()->expiry_notice_sent_at);
     }
 
+    public function test_expiry_command_still_notifies_when_expiry_is_within_three_days_after_a_scheduler_gap(): void
+    {
+        Notification::fake();
+        $this->travelTo(now()->startOfDay());
+        $admin = User::factory()->create();
+        $organization = $this->createOrganization($admin);
+        $subscription = $this->createPaidSubscription($organization, [
+            'current_period_end' => now()->addDays(2),
+            'auto_renew' => false,
+        ]);
+
+        Artisan::call('app:send-subscription-expiry-notices');
+
+        Notification::assertSentTo($admin, OrganizationSubscriptionExpiring::class);
+        $this->assertNotNull($subscription->fresh()->expiry_notice_sent_at);
+    }
+
+    public function test_verify_pending_command_cancels_abandoned_checkout_after_expiry_grace_period(): void
+    {
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://api.flutterwave.com/v3/transactions*tx_ref=tx_abandoned_old' => Http::response([
+                'status' => 'success',
+                'data' => [],
+            ]),
+        ]);
+        config(['services.flutterwave.secret' => 'flw_test_secret']);
+        $this->travelTo(now()->startOfMinute());
+
+        $admin = User::factory()->create();
+        $country = Country::where('code', 'GB')->firstOrFail();
+        $price = $this->createPrice('starter', $country, '12345', 1900);
+        $organization = $this->createOrganization($admin);
+        $organization->update(['country_id' => $country->id]);
+        $subscription = $this->createPendingFlutterwaveSubscription(
+            $organization,
+            $price,
+            'tx_abandoned_old',
+            ['checkout_expires_at' => now()->subMinutes(45)],
+        );
+        OrganizationSubscription::query()->whereKey($subscription->id)
+            ->update(['updated_at' => now()->subMinutes(60)]);
+
+        Artisan::call('app:verify-pending-subscriptions');
+
+        $this->assertDatabaseHas('organization_subscriptions', [
+            'id' => $subscription->id,
+            'status' => 'cancelled',
+        ]);
+    }
+
     private function createOrganization(User $admin, int $memberLimit = 3): Organization
     {
         $country = Country::where('code', 'US')->with('billingCurrency')->firstOrFail();

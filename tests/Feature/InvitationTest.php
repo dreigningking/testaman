@@ -197,6 +197,11 @@ class InvitationTest extends TestCase
                 ->where('invitation.status', 'INVALID')
                 ->where('invitation.project.name', $project->name)
             );
+
+        $this->actingAs($invitee)
+            ->post(route('project-invitations.accept', $invitation->token))
+            ->assertRedirect(route('project-invitations.show', $invitation->token))
+            ->assertSessionHasErrors('invitation');
     }
 
     public function test_guest_can_preview_invitation_but_only_the_invited_email_can_accept_or_decline(): void

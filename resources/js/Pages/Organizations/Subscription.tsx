@@ -1,5 +1,5 @@
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import { Building2, CheckCircle2, Trash2, Users } from 'lucide-react';
 import type { ReactNode } from 'react';
 
@@ -106,9 +106,12 @@ export default function SubscriptionPage({
     const isPaid = Boolean(subscription && subscription.provider !== 'free');
     const isPending = subscription?.status === 'pending';
     const hasPendingCheckout = pendingPlan !== null;
-    const billingError = Object.values(checkoutForm.errors)[0]
-        ?? Object.values(renewalForm.errors)[0]
-        ?? Object.values(countryForm.errors)[0];
+    const pageErrors = (usePage().props.errors ?? {}) as Record<string, string>;
+    const billingError =
+        Object.values(checkoutForm.errors)[0] ??
+        Object.values(renewalForm.errors)[0] ??
+        Object.values(countryForm.errors)[0] ??
+        Object.values(pageErrors)[0];
 
     const openCheckout = (planId: number) => {
         checkoutForm.post(route('organizations.subscription.checkout', {
@@ -183,7 +186,7 @@ export default function SubscriptionPage({
                 )}
                 {checkoutState === 'verification_pending' && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
-                        We couldn’t verify the payment with Paystack yet. We’ll retry automatically.
+                        We couldn’t verify the payment with the payment provider yet. We’ll retry automatically.
                     </div>
                 )}
                 {hasPendingCheckout && (
@@ -205,14 +208,16 @@ export default function SubscriptionPage({
                         <p className="mt-1 text-xs text-slate-400">
                             {billingCountryLocked
                                 ? 'The billing country and currency are locked after paid checkout starts.'
-                                : 'Choose the country whose currency will be used for this organization’s subscription.'}
+                                : canManageBilling
+                                    ? 'Choose the country whose currency will be used for this organization’s subscription.'
+                                    : 'Only organization admins and finance managers can change the billing country.'}
                         </p>
                     </div>
                     <div className="flex flex-col gap-3 sm:flex-row">
                         <select
                             value={countryForm.data.country_id}
                             onChange={(event) => countryForm.setData('country_id', event.target.value ? Number(event.target.value) : '')}
-                            disabled={billingCountryLocked}
+                            disabled={billingCountryLocked || !canManageBilling}
                             required
                             className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 disabled:opacity-70"
                         >
@@ -223,7 +228,7 @@ export default function SubscriptionPage({
                                 </option>
                             ))}
                         </select>
-                        {!billingCountryLocked && (
+                        {!billingCountryLocked && canManageBilling && (
                             <button
                                 type="submit"
                                 disabled={countryForm.processing || countryForm.data.country_id === ''}
@@ -417,9 +422,9 @@ export default function SubscriptionPage({
                             {checkoutForm.errors.auto_renew && (
                                 <p className="mt-2 text-xs text-rose-400">{checkoutForm.errors.auto_renew}</p>
                             )}
-                            {isEntitled && isPaid && subscription?.plan.name === 'Starter' && (
+                            {isEntitled && isPaid && plans.some((plan) => plan.can_upgrade) && (
                                 <p className="mt-2 text-xs text-slate-400">
-                                    A Starter-to-Growth upgrade is prorated for the remaining billing period and does not change the expiry date.
+                                    Mid-cycle upgrades to a higher plan are prorated for the remaining billing period and do not change the expiry date.
                                 </p>
                             )}
                         </div>
@@ -451,7 +456,7 @@ export default function SubscriptionPage({
                                         <p className="mt-4 text-xs text-amber-300">
                                             {plan.amount_minor === null
                                                 ? `No price is configured for ${organization.currency_code}.`
-                                                : `Add ${plan.payment_gateway === 'paystack' ? 'PAYSTACK_SECRET_KEY' : 'FLUTTERWAVE_SECRET_KEY'} to the app environment to enable checkout.`}
+                                                : 'Online checkout is currently unavailable for this region. Please contact support.'}
                                         </p>
                                     )}
                                     {hasPendingCheckout && plan.id !== pendingPlan.id && (

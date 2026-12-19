@@ -19,17 +19,24 @@ class TestSubmission extends Model
         'page_id',
         'section_id',
         'feedback',
+        'tag',
+        'review_status',
+        'processing_status',
+        'processing_error',
+        'reviewed_by_id',
+        'reviewed_at',
+        'detected_screen_width',
+        'detected_screen_height',
         'submitted_at',
-    ];
-
-    protected $hidden = [
-        'attachments.file_path',
     ];
 
     protected function casts(): array
     {
         return [
             'submitted_at' => 'datetime',
+            'reviewed_at' => 'datetime',
+            'detected_screen_width' => 'integer',
+            'detected_screen_height' => 'integer',
         ];
     }
 
@@ -76,5 +83,20 @@ class TestSubmission extends Model
     public function attachments()
     {
         return $this->hasMany(TestSubmissionAttachment::class);
+    }
+
+    public function comments()
+    {
+        return $this->hasMany(TestSubmissionComment::class)->orderBy('created_at', 'asc');
+    }
+
+    public function reviewedBy()
+    {
+        return $this->belongsTo(User::class, 'reviewed_by_id');
+    }
+
+    public function issues()
+    {
+        return $this->hasMany(Issue::class);
     }
 }

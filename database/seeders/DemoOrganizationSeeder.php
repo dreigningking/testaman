@@ -19,6 +19,8 @@ class DemoOrganizationSeeder extends Seeder
     public function run(): void
     {
         $admin = User::query()->where('email', 'admin@example.com')->firstOrFail();
+        $tester = User::query()->where('email', 'tester@example.com')->firstOrFail();
+        $developer = User::query()->where('email', 'dev@example.com')->firstOrFail();
         $nigeria = Country::query()->where('code', 'NG')->firstOrFail();
         $freePlan = SubscriptionPlan::query()->where('slug', 'free')->firstOrFail();
         $freePrice = $freePlan->prices()
@@ -34,10 +36,20 @@ class DemoOrganizationSeeder extends Seeder
             ['country_id' => $nigeria->id],
         );
 
-        OrganizationMember::query()->firstOrCreate(
-            ['organization_id' => $organization->id, 'user_id' => $admin->id],
-            ['role' => 'ADMIN'],
-        );
+        if ($admin->free_organization_claimed_at === null) {
+            $admin->forceFill(['free_organization_claimed_at' => now()])->save();
+        }
+
+        foreach ([
+            [$admin, 'ADMIN'],
+            [$tester, 'MEMBER'],
+            [$developer, 'MEMBER'],
+        ] as [$user, $role]) {
+            OrganizationMember::query()->firstOrCreate(
+                ['organization_id' => $organization->id, 'user_id' => $user->id],
+                ['role' => $role],
+            );
+        }
 
         OrganizationSubscription::query()->firstOrCreate(
             ['organization_id' => $organization->id],

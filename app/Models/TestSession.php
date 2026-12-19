@@ -15,12 +15,26 @@ class TestSession extends Model
         'test_path_id',
         'user_id',
         'test_profile_id',
+        'tester_profile_id',
+        'detected_screen_width',
+        'detected_screen_height',
         'current_page_id',
         'status',
         'started_at',
         'last_activity_at',
         'completed_at',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'detected_screen_width' => 'integer',
+            'detected_screen_height' => 'integer',
+            'started_at' => 'datetime',
+            'last_activity_at' => 'datetime',
+            'completed_at' => 'datetime',
+        ];
+    }
 
     public function project()
     {
@@ -40,6 +54,11 @@ class TestSession extends Model
     public function testProfile()
     {
         return $this->belongsTo(TestProfile::class);
+    }
+
+    public function testerProfile()
+    {
+        return $this->belongsTo(TesterProfile::class, 'tester_profile_id');
     }
 
     public function currentPage()

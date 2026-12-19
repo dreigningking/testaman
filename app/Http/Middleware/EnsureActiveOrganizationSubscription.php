@@ -5,10 +5,11 @@ namespace App\Http\Middleware;
 use App\Models\Issue;
 use App\Models\IssueAttachment;
 use App\Models\Organization;
+use App\Models\OrganizationMember;
 use App\Models\Page;
 use App\Models\Project;
+use App\Models\ProjectMember;
 use App\Models\Section;
-use App\Models\TestProfile;
 use App\Models\TestSession;
 use App\Models\TestSubmission;
 use App\Models\TestSubmissionAttachment;
@@ -37,10 +38,16 @@ class EnsureActiveOrganizationSubscription
             return $next($request);
         }
 
+        // Prevent cross-tenant existence / org-ID oracle: only redirect users who belong to this org or its projects.
+        if (! $this->userBelongsToOrganization($request, $organization)) {
+            return $next($request);
+        }
+
         if ($organization->isInSubscriptionRecovery()
             && in_array($request->route()?->getName(), [
                 'organizations.members.index',
                 'organizations.members.destroy',
+                'organizations.destroy',
                 'projects.destroy',
             ], true)) {
             return $next($request);
@@ -58,7 +65,9 @@ class EnsureActiveOrganizationSubscription
             return null;
         }
 
-        if ($route->named('organizations.subscription.*')) {
+        if ($route->named('organizations.subscription.*')
+            || $route->named('marketplace.*')
+            || $route->named('test-profiles.*')) {
             return null;
         }
 
@@ -73,7 +82,6 @@ class EnsureActiveOrganizationSubscription
                 : fn (int|string $id) => TestSubmissionAttachment::with('submission.project.organization')->find($id)?->submission?->project?->organization,
             'page' => fn (int|string $id) => Page::with('project.organization')->find($id)?->project?->organization,
             'section' => fn (int|string $id) => Section::with('page.project.organization')->find($id)?->page?->project?->organization,
-            'profile' => fn (int|string $id) => TestProfile::with('project.organization')->find($id)?->project?->organization,
         ] as $parameter => $resolveOrganization) {
             $value = $route->parameter($parameter);
             if ($value === null) {
@@ -90,6 +98,11 @@ class EnsureActiveOrganizationSubscription
         }
 
         if ($route->named('issues.store')) {
+            $submissionId = $request->input('test_submission_id');
+            if (is_int($submissionId) || (is_string($submissionId) && ctype_digit($submissionId))) {
+                return TestSubmission::with('project.organization')->find($submissionId)?->project?->organization;
+            }
+
             $projectId = $request->input('project_id');
             if (is_int($projectId) || (is_string($projectId) && ctype_digit($projectId))) {
                 return Project::with('organization')->find($projectId)?->organization;
@@ -97,5 +110,22 @@ class EnsureActiveOrganizationSubscription
         }
 
         return null;
+    }
+
+    private function userBelongsToOrganization(Request $request, Organization $organization): bool
+    {
+        $user = $request->user();
+        if (! $user) {
+            return false;
+        }
+
+        if (OrganizationMember::where('organization_id', $organization->id)->where('user_id', $user->id)->exists()) {
+            return true;
+        }
+
+        return ProjectMember::query()
+            ->where('user_id', $user->id)
+            ->whereHas('project', fn ($query) => $query->where('organization_id', $organization->id))
+            ->exists();
     }
 }

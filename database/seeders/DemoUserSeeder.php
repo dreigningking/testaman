@@ -13,19 +13,25 @@ class DemoUserSeeder extends Seeder
      */
     public function run(): void
     {
-        User::query()->firstOrCreate(
-            ['email' => 'admin@example.com'],
-            ['name' => 'Mike (Admin)', 'password' => Hash::make('password')],
-        );
+        $demoUsers = [
+            ['email' => 'admin@example.com', 'name' => 'Mike (Admin)'],
+            ['email' => 'tester@example.com', 'name' => 'Sarah (Tester)'],
+            ['email' => 'dev@example.com', 'name' => 'David (Developer)'],
+        ];
 
-        User::query()->firstOrCreate(
-            ['email' => 'tester@example.com'],
-            ['name' => 'Sarah (Tester)', 'password' => Hash::make('password')],
-        );
+        foreach ($demoUsers as $data) {
+            $user = User::query()->firstOrCreate(
+                ['email' => $data['email']],
+                [
+                    'name' => $data['name'],
+                    'password' => Hash::make('password'),
+                    'email_verified_at' => now(),
+                ],
+            );
 
-        User::query()->firstOrCreate(
-            ['email' => 'dev@example.com'],
-            ['name' => 'David (Developer)', 'password' => Hash::make('password')],
-        );
+            if ($user->email_verified_at === null) {
+                $user->forceFill(['email_verified_at' => now()])->save();
+            }
+        }
     }
 }

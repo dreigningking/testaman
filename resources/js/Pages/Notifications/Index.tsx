@@ -1,7 +1,7 @@
 import React from 'react';
-import { Head, useForm, Link } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Bell, CheckCircle2, CheckSquare } from 'lucide-react';
+import { Bell, CheckCircle2 } from 'lucide-react';
 
 interface NotificationItem {
     id: number;
@@ -15,13 +15,19 @@ interface NotificationItem {
 interface Props {
     notifications: {
         data: NotificationItem[];
-        links: any[];
+        links: Array<{ url: string | null; label: string; active: boolean }>;
+        current_page?: number;
+        last_page?: number;
     };
 }
 
 export default function Index({ notifications }: Props) {
     const markAllRead = () => {
-        useForm().post(route('notifications.read-all'));
+        router.post(route('notifications.read-all'), {}, { preserveScroll: true });
+    };
+
+    const markOneRead = (id: number) => {
+        router.post(route('notifications.read', id), {}, { preserveScroll: true });
     };
 
     return (
@@ -42,6 +48,7 @@ export default function Index({ notifications }: Props) {
 
                     {notifications.data.some((n) => !n.is_read) && (
                         <button
+                            type="button"
                             onClick={markAllRead}
                             className="inline-flex items-center space-x-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
                         >
@@ -56,9 +63,7 @@ export default function Index({ notifications }: Props) {
                         notifications.data.map((n) => (
                             <div
                                 key={n.id}
-                                onClick={() => {
-                                    useForm().post(route('notifications.read', n.id));
-                                }}
+                                onClick={() => markOneRead(n.id)}
                                 className={`p-5 flex items-start justify-between gap-4 transition-colors cursor-pointer ${
                                     !n.is_read ? 'bg-indigo-500/5 hover:bg-indigo-500/10' : 'hover:bg-slate-800/40'
                                 }`}
@@ -84,6 +89,24 @@ export default function Index({ notifications }: Props) {
                         </div>
                     )}
                 </div>
+
+                {(notifications.last_page ?? 1) > 1 && (
+                    <nav aria-label="Notifications pagination" className="flex justify-center gap-2">
+                        {notifications.links.map((link, index) => (
+                            <button
+                                key={`${link.label}-${index}`}
+                                type="button"
+                                disabled={!link.url}
+                                onClick={() => link.url && router.visit(link.url)}
+                                className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                                    link.active ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                } disabled:opacity-40`}
+                            >
+                                {link.label.replace('&laquo;', '←').replace('&raquo;', '→').replace(/<[^>]*>/g, '')}
+                            </button>
+                        ))}
+                    </nav>
+                )}
             </div>
         </AuthenticatedLayout>
     );

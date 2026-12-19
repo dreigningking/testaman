@@ -1,6 +1,7 @@
 import '../css/app.css';
 import './bootstrap';
 
+import { UploadManagerProvider } from '@/Contexts/UploadManagerContext';
 import { createInertiaApp } from '@inertiajs/react';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createRoot } from 'react-dom/client';
@@ -17,7 +18,11 @@ createInertiaApp({
     setup({ el, App, props }) {
         const root = createRoot(el);
 
-        root.render(<App {...props} />);
+        root.render(
+            <UploadManagerProvider>
+                <App {...props} />
+            </UploadManagerProvider>,
+        );
     },
     progress: {
         color: '#4B5563',

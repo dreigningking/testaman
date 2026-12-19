@@ -1,19 +1,12 @@
-import React, { useState } from 'react';
-import { Head, useForm, Link } from '@inertiajs/react';
+import React, { useEffect, useState } from 'react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { 
-  CheckSquare, 
-  Search, 
-  Filter, 
-  UserCheck, 
-  Clock, 
-  AlertCircle, 
-  CheckCircle2, 
-  RotateCcw,
-  ChevronRight,
-  ShieldCheck,
-  Code2,
-  X
+import {
+    CheckSquare,
+    Search,
+    ChevronRight,
+    Code2,
+    X,
 } from 'lucide-react';
 
 interface IssueItem {
@@ -27,7 +20,8 @@ interface IssueItem {
     section?: { id: number; title: string };
     reported_by: { id: number; name: string };
     assigned_to?: { id: number; name: string };
-    test_profile: { device_type: string; operating_system: string; browser?: string };
+    test_profile: { name?: string | null; device_type: string; operating_system: string; browser?: string };
+    test_submission?: { id: number; tag: string; user?: { name: string } } | null;
     attachments: any[];
 }
 
@@ -35,35 +29,85 @@ interface Props {
     project: any;
     issues: {
         data: IssueItem[];
-        links: any[];
+        links: Array<{ url: string | null; label: string; active: boolean }>;
+        current_page?: number;
+        last_page?: number;
     };
     developers: any[];
     pages: any[];
     userRole: 'ADMIN' | 'TESTER' | 'DEVELOPER';
+    currentUserId: number;
+    myAssignedOnly: boolean;
     filters: any;
 }
 
-export default function Index({ project, issues, developers, pages, userRole, filters }: Props) {
+export default function Index({
+    project,
+    issues,
+    developers,
+    pages,
+    userRole,
+    currentUserId,
+    myAssignedOnly,
+    filters,
+}: Props) {
     const [assigningIssue, setAssigningIssue] = useState<IssueItem | null>(null);
+    const [searchText, setSearchText] = useState(filters.search || '');
 
-    const { data: assignData, setData: setAssignData, post: postAssign, processing: assignProcessing } = useForm({
+    useEffect(() => {
+        setSearchText(filters.search || '');
+    }, [filters.search]);
+
+    const {
+        data: assignData,
+        setData: setAssignData,
+        post: postAssign,
+        processing: assignProcessing,
+        errors: assignErrors,
+        clearErrors: clearAssignErrors,
+    } = useForm({
         assigned_to_id: '',
     });
+
+    const openAssignModal = (issue: IssueItem) => {
+        clearAssignErrors();
+        setAssignData('assigned_to_id', issue.assigned_to?.id ? String(issue.assigned_to.id) : '');
+        setAssigningIssue(issue);
+    };
+
+    const closeAssignModal = () => {
+        setAssigningIssue(null);
+        clearAssignErrors();
+    };
 
     const submitAssign = (e: React.FormEvent) => {
         e.preventDefault();
         if (!assigningIssue) return;
         postAssign(route('issues.assign', assigningIssue.id), {
-            onSuccess: () => setAssigningIssue(null)
+            preserveScroll: true,
+            onSuccess: () => closeAssignModal(),
         });
     };
 
     const handleFilterChange = (key: string, val: any) => {
-        const currentFilters = { ...filters, [key]: val };
-        window.location.href = route('projects.issues.index', {
-            project: project.id,
-            ...currentFilters
+        const currentFilters: Record<string, any> = {
+            ...filters,
+            my_assigned_only: myAssignedOnly ? '1' : '0',
+            [key]: val,
+        };
+        if (currentFilters.status === '') delete currentFilters.status;
+        if (currentFilters.page_id === '') delete currentFilters.page_id;
+        if (currentFilters.assigned_to_id === '') delete currentFilters.assigned_to_id;
+        if (currentFilters.search === '') delete currentFilters.search;
+
+        router.get(route('projects.issues.index', project.id), currentFilters, {
+            preserveState: true,
+            replace: true,
         });
+    };
+
+    const updateIssueStatus = (issueId: number, status: 'IN_PROGRESS' | 'RESOLVED') => {
+        router.post(route('issues.status', issueId), { status }, { preserveScroll: true });
     };
 
     const statuses = ['ALL', 'PENDING', 'ASSIGNED', 'IN_PROGRESS', 'RESOLVED', 'REOPENED'];
@@ -73,7 +117,6 @@ export default function Index({ project, issues, developers, pages, userRole, fi
             <Head title={`${project.name} - Issue Tracker`} />
 
             <div className="space-y-8">
-                {/* Title Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                     <div>
                         <h1 className="text-2xl font-extrabold text-white tracking-tight flex items-center gap-2">
@@ -81,30 +124,31 @@ export default function Index({ project, issues, developers, pages, userRole, fi
                             <span>Issue Tracker</span>
                         </h1>
                         <p className="text-sm text-slate-400 mt-1">
-                            Track, assign, and resolve reported bugs across {project.name}.
+                            Track, assign, and resolve issues raised from reviewed test submissions across {project.name}.
                         </p>
                     </div>
 
                     {userRole === 'DEVELOPER' && (
                         <button
-                            onClick={() => handleFilterChange('my_assigned_only', !filters.my_assigned_only)}
+                            type="button"
+                            onClick={() => handleFilterChange('my_assigned_only', myAssignedOnly ? '0' : '1')}
                             className={`inline-flex items-center space-x-2 text-xs font-semibold px-4 py-2.5 rounded-xl border transition-all ${
-                                filters.my_assigned_only !== false 
-                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' 
+                                myAssignedOnly
+                                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                                     : 'bg-slate-800 text-slate-300 border-slate-700'
                             }`}
                         >
                             <Code2 className="w-4 h-4" />
-                            <span>My Assigned Issues Only</span>
+                            <span>{myAssignedOnly ? 'Showing My Assigned Issues' : 'Show My Assigned Only'}</span>
                         </button>
                     )}
                 </div>
 
-                {/* Status Filter Tabs */}
                 <div className="flex items-center space-x-2 overflow-x-auto pb-2 scrollbar-none border-b border-slate-800">
                     {statuses.map((st) => (
                         <button
                             key={st}
+                            type="button"
                             onClick={() => handleFilterChange('status', st === 'ALL' ? '' : st)}
                             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all shrink-0 ${
                                 (st === 'ALL' && !filters.status) || filters.status === st
@@ -117,17 +161,17 @@ export default function Index({ project, issues, developers, pages, userRole, fi
                     ))}
                 </div>
 
-                {/* Filters Bar */}
                 <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
                     <div className="relative w-full md:w-80">
                         <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-3" />
                         <input
                             type="text"
                             placeholder="Search by code, title, or keyword..."
-                            defaultValue={filters.search || ''}
+                            value={searchText}
+                            onChange={(e) => setSearchText(e.target.value)}
                             onKeyDown={(e) => {
                                 if (e.key === 'Enter') {
-                                    handleFilterChange('search', (e.target as HTMLInputElement).value);
+                                    handleFilterChange('search', searchText);
                                 }
                             }}
                             className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2 text-xs text-slate-200"
@@ -161,7 +205,6 @@ export default function Index({ project, issues, developers, pages, userRole, fi
                     </div>
                 </div>
 
-                {/* Issues Table List */}
                 {issues.data.length > 0 ? (
                     <div className="bg-slate-900/60 border border-slate-800 rounded-3xl overflow-hidden shadow-xl">
                         <div className="overflow-x-auto">
@@ -170,115 +213,118 @@ export default function Index({ project, issues, developers, pages, userRole, fi
                                     <tr>
                                         <th className="py-3.5 px-4">Issue Code & Title</th>
                                         <th className="py-3.5 px-4">Page / Section</th>
-                                        <th className="py-3.5 px-4">Reporter Profile</th>
+                                        <th className="py-3.5 px-4">Raised By / Profile</th>
                                         <th className="py-3.5 px-4">Assigned Developer</th>
                                         <th className="py-3.5 px-4">Status</th>
                                         <th className="py-3.5 px-4 text-right">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-800/60">
-                                    {issues.data.map((iss) => (
-                                        <tr key={iss.id} className="hover:bg-slate-800/40 transition-colors">
-                                            <td className="py-4 px-4 max-w-xs">
-                                                <div className="space-y-1">
-                                                    <div className="flex items-center space-x-2">
-                                                        <span className="font-mono text-[10px] font-bold text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
-                                                            {iss.issue_code}
-                                                        </span>
-                                                        <span className="text-[10px] text-slate-500 font-mono">
-                                                            {new Date(iss.created_at).toLocaleDateString()}
-                                                        </span>
+                                    {issues.data.map((iss) => {
+                                        const canUpdateStatus =
+                                            userRole === 'ADMIN' ||
+                                            (userRole === 'DEVELOPER' && iss.assigned_to?.id === currentUserId);
+
+                                        return (
+                                            <tr key={iss.id} className="hover:bg-slate-800/40 transition-colors">
+                                                <td className="py-4 px-4 max-w-xs">
+                                                    <div className="space-y-1">
+                                                        <div className="flex items-center space-x-2">
+                                                            <span className="font-mono text-[10px] font-bold text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
+                                                                {iss.issue_code}
+                                                            </span>
+                                                            <span className="text-[10px] text-slate-500 font-mono">
+                                                                {new Date(iss.created_at).toLocaleDateString()}
+                                                            </span>
+                                                        </div>
+                                                        <Link href={route('issues.show', iss.id)} className="font-bold text-white hover:text-indigo-400 transition-colors block line-clamp-1">
+                                                            {iss.title}
+                                                        </Link>
                                                     </div>
-                                                    <Link href={route('issues.show', iss.id)} className="font-bold text-white hover:text-indigo-400 transition-colors block line-clamp-1">
-                                                        {iss.title}
-                                                    </Link>
-                                                </div>
-                                            </td>
+                                                </td>
 
-                                            <td className="py-4 px-4 text-slate-400">
-                                                <div>
-                                                    <p className="font-semibold text-slate-200">{iss.page?.title}</p>
-                                                    {iss.section && (
-                                                        <p className="text-[10px] text-indigo-400">{iss.section.title}</p>
+                                                <td className="py-4 px-4 text-slate-400">
+                                                    <div>
+                                                        <p className="font-semibold text-slate-200">{iss.page?.title}</p>
+                                                        {iss.section && <p className="text-[10px] text-indigo-400">{iss.section.title}</p>}
+                                                    </div>
+                                                </td>
+
+                                                <td className="py-4 px-4">
+                                                    <div>
+                                                        <p className="font-semibold text-slate-300">{iss.reported_by?.name}</p>
+                                                        <p className="text-[10px] text-slate-500">
+                                                            {iss.test_profile?.name || `${iss.test_profile?.device_type} · ${iss.test_profile?.operating_system}`}
+                                                        </p>
+                                                    </div>
+                                                </td>
+
+                                                <td className="py-4 px-4">
+                                                    {iss.assigned_to ? (
+                                                        <span className="inline-flex items-center space-x-1.5 text-xs text-slate-200 font-medium bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800">
+                                                            <Code2 className="w-3.5 h-3.5 text-amber-400" />
+                                                            <span>{iss.assigned_to.name}</span>
+                                                        </span>
+                                                    ) : (
+                                                        <span className="text-[11px] text-slate-500 italic">Unassigned</span>
                                                     )}
-                                                </div>
-                                            </td>
+                                                </td>
 
-                                            <td className="py-4 px-4">
-                                                <div>
-                                                    <p className="font-semibold text-slate-300">{iss.reported_by?.name}</p>
-                                                    <p className="text-[10px] text-slate-500">
-                                                        {iss.test_profile?.device_type} • {iss.test_profile?.operating_system}
-                                                    </p>
-                                                </div>
-                                            </td>
-
-                                            <td className="py-4 px-4">
-                                                {iss.assigned_to ? (
-                                                    <span className="inline-flex items-center space-x-1.5 text-xs text-slate-200 font-medium bg-slate-950 px-2.5 py-1 rounded-lg border border-slate-800">
-                                                        <Code2 className="w-3.5 h-3.5 text-amber-400" />
-                                                        <span>{iss.assigned_to.name}</span>
+                                                <td className="py-4 px-4">
+                                                    <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                                                        iss.status === 'PENDING' ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' :
+                                                        iss.status === 'ASSIGNED' ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20' :
+                                                        iss.status === 'IN_PROGRESS' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' :
+                                                        iss.status === 'RESOLVED' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' :
+                                                        'bg-purple-500/10 text-purple-400 border border-purple-500/20'
+                                                    }`}>
+                                                        {iss.status}
                                                     </span>
-                                                ) : (
-                                                    <span className="text-[11px] text-slate-500 italic">Unassigned</span>
-                                                )}
-                                            </td>
+                                                </td>
 
-                                            <td className="py-4 px-4">
-                                                <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${
-                                                    iss.status === 'PENDING' ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20' :
-                                                    iss.status === 'ASSIGNED' ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20' :
-                                                    iss.status === 'IN_PROGRESS' ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20' :
-                                                    iss.status === 'RESOLVED' ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' :
-                                                    'bg-purple-500/10 text-purple-400 border border-purple-500/20'
-                                                }`}>
-                                                    {iss.status}
-                                                </span>
-                                            </td>
+                                                <td className="py-4 px-4 text-right">
+                                                    <div className="flex items-center justify-end space-x-2">
+                                                        {userRole === 'ADMIN' && (iss.status === 'PENDING' || iss.status === 'REOPENED') && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => openAssignModal(iss)}
+                                                                className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 px-2.5 py-1 rounded-lg border border-indigo-500/20"
+                                                            >
+                                                                Assign Dev
+                                                            </button>
+                                                        )}
 
-                                            <td className="py-4 px-4 text-right">
-                                                <div className="flex items-center justify-end space-x-2">
-                                                    {userRole === 'ADMIN' && iss.status === 'PENDING' && (
-                                                        <button
-                                                            onClick={() => setAssigningIssue(iss)}
-                                                            className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 bg-indigo-500/10 px-2.5 py-1 rounded-lg border border-indigo-500/20"
+                                                        {canUpdateStatus && (iss.status === 'ASSIGNED' || iss.status === 'REOPENED') && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => updateIssueStatus(iss.id, 'IN_PROGRESS')}
+                                                                className="text-xs font-semibold text-amber-400 hover:text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20"
+                                                            >
+                                                                Start Progress
+                                                            </button>
+                                                        )}
+
+                                                        {canUpdateStatus && (iss.status === 'IN_PROGRESS' || iss.status === 'ASSIGNED') && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => updateIssueStatus(iss.id, 'RESOLVED')}
+                                                                className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20"
+                                                            >
+                                                                Mark Resolved
+                                                            </button>
+                                                        )}
+
+                                                        <Link
+                                                            href={route('issues.show', iss.id)}
+                                                            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
                                                         >
-                                                            Assign Dev
-                                                        </button>
-                                                    )}
-
-                                                    {userRole === 'DEVELOPER' && iss.status === 'ASSIGNED' && (
-                                                        <button
-                                                            onClick={() => {
-                                                                useForm({ status: 'IN_PROGRESS' }).post(route('issues.status', iss.id));
-                                                            }}
-                                                            className="text-xs font-semibold text-amber-400 hover:text-amber-300 bg-amber-500/10 px-2.5 py-1 rounded-lg border border-amber-500/20"
-                                                        >
-                                                            Start Progress
-                                                        </button>
-                                                    )}
-
-                                                    {userRole === 'DEVELOPER' && (iss.status === 'IN_PROGRESS' || iss.status === 'ASSIGNED') && (
-                                                        <button
-                                                            onClick={() => {
-                                                                useForm({ status: 'RESOLVED' }).post(route('issues.status', iss.id));
-                                                            }}
-                                                            className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 px-2.5 py-1 rounded-lg border border-emerald-500/20"
-                                                        >
-                                                            Mark Resolved
-                                                        </button>
-                                                    )}
-
-                                                    <Link
-                                                        href={route('issues.show', iss.id)}
-                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
-                                                    >
-                                                        <ChevronRight className="w-4 h-4" />
-                                                    </Link>
-                                                </div>
-                                            </td>
-                                        </tr>
-                                    ))}
+                                                            <ChevronRight className="w-4 h-4" />
+                                                        </Link>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
                                 </tbody>
                             </table>
                         </div>
@@ -286,21 +332,44 @@ export default function Index({ project, issues, developers, pages, userRole, fi
                 ) : (
                     <div className="bg-slate-900/40 border border-slate-800 rounded-2xl p-12 text-center max-w-lg mx-auto space-y-4">
                         <CheckSquare className="w-10 h-10 text-slate-600 mx-auto" />
-                        <h3 className="text-base font-bold text-white">No Issues Match Filters</h3>
+                        <h3 className="text-base font-bold text-white">No Issues Found</h3>
                         <p className="text-xs text-slate-400">
-                            Try broadening your status or keyword filters.
+                            Review tester recordings on the Submissions page to raise new tracked issues.
                         </p>
+                        <Link
+                            href={route('projects.submissions.index', project.id)}
+                            className="inline-flex items-center rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+                        >
+                            Go to Submissions
+                        </Link>
                     </div>
+                )}
+
+                {(issues.last_page ?? 1) > 1 && (
+                    <nav aria-label="Issues pagination" className="flex justify-center gap-2">
+                        {issues.links.map((link, index) => (
+                            <button
+                                key={`${link.label}-${index}`}
+                                type="button"
+                                disabled={!link.url}
+                                onClick={() => link.url && router.visit(link.url)}
+                                className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                                    link.active ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                                } disabled:opacity-40`}
+                            >
+                                {link.label.replace('&laquo;', '←').replace('&raquo;', '→').replace(/<[^>]*>/g, '')}
+                            </button>
+                        ))}
+                    </nav>
                 )}
             </div>
 
-            {/* Assign Modal */}
             {assigningIssue && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
                     <div className="bg-slate-900 border border-slate-800 w-full max-w-md rounded-2xl p-6 space-y-4">
                         <div className="flex items-center justify-between pb-3 border-b border-slate-800">
                             <h2 className="text-base font-bold text-white">Assign Issue {assigningIssue.issue_code}</h2>
-                            <button onClick={() => setAssigningIssue(null)} className="text-slate-400 hover:text-white">
+                            <button type="button" onClick={closeAssignModal} className="text-slate-400 hover:text-white">
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
@@ -319,12 +388,15 @@ export default function Index({ project, issues, developers, pages, userRole, fi
                                         <option key={d.id} value={d.id}>{d.name} ({d.email})</option>
                                     ))}
                                 </select>
+                                {assignErrors.assigned_to_id && (
+                                    <p className="text-rose-400 text-xs mt-1">{assignErrors.assigned_to_id}</p>
+                                )}
                             </div>
 
                             <div className="pt-3 border-t border-slate-800 flex justify-end space-x-2">
                                 <button
                                     type="button"
-                                    onClick={() => setAssigningIssue(null)}
+                                    onClick={closeAssignModal}
                                     className="px-4 py-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white"
                                 >
                                     Cancel

@@ -84,9 +84,7 @@ class Organization extends Model
 
     public function hasActiveSubscription(): bool
     {
-        $subscription = $this->currentSubscription()
-            ->with('plan')
-            ->first();
+        $subscription = $this->resolveCurrentSubscription();
 
         if (! $subscription?->isEntitled()) {
             return false;
@@ -97,9 +95,7 @@ class Organization extends Model
 
     public function isInSubscriptionRecovery(): bool
     {
-        $subscription = $this->currentSubscription()
-            ->with('plan')
-            ->first();
+        $subscription = $this->resolveCurrentSubscription();
 
         if ($subscription) {
             if ($subscription->plan->is_free) {
@@ -109,16 +105,32 @@ class Organization extends Model
             return ! $subscription->isEntitled();
         }
 
-        $latestSubscription = $this->latestSubscription()->with('plan')->first();
+        $latestSubscription = $this->relationLoaded('latestSubscription')
+            ? $this->latestSubscription?->loadMissing('plan')
+            : $this->latestSubscription()->with('plan')->first();
 
         return $latestSubscription !== null
             && $latestSubscription->provider !== 'free'
             && in_array($latestSubscription->status, ['expired', 'cancelled'], true);
     }
 
+    private function resolveCurrentSubscription(): ?OrganizationSubscription
+    {
+        if ($this->relationLoaded('currentSubscription')) {
+            return $this->currentSubscription?->loadMissing('plan');
+        }
+
+        return $this->currentSubscription()
+            ->with('plan')
+            ->first();
+    }
+
     private function exceedsPlanLimits(SubscriptionPlan $plan): bool
     {
-        return $this->projects()->count() > $plan->project_limit
-            || $this->members()->count() > $plan->member_limit;
+        $projectsCount = $this->getAttribute('projects_count') ?? $this->projects()->count();
+        $membersCount = $this->getAttribute('members_count') ?? $this->members()->count();
+
+        return $projectsCount > $plan->project_limit
+            || $membersCount > $plan->member_limit;
     }
 }

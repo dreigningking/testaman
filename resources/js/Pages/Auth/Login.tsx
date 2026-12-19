@@ -4,13 +4,14 @@ import InputLabel from '@/Components/InputLabel';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
 import GuestLayout from '@/Layouts/GuestLayout';
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { FormEventHandler } from 'react';
 import { ShieldCheck, UserCheck, Code2, UserPlus } from 'lucide-react';
 
 export default function Login({
     status,
     canResetPassword,
+    demoLoginEnabled = false,
     invitationToken,
     invitationEmail,
     projectInvitationToken,
@@ -18,6 +19,7 @@ export default function Login({
 }: {
     status?: string;
     canResetPassword: boolean;
+    demoLoginEnabled?: boolean;
     invitationToken?: string | null;
     invitationEmail?: string | null;
     projectInvitationToken?: string | null;
@@ -40,15 +42,12 @@ export default function Login({
     };
 
     const loginAs = (email: string) => {
-        setData({
+        router.post(route('login'), {
             email,
             password: 'password',
             remember: true,
             invitation_token: invitationToken ?? '',
             project_invitation_token: projectInvitationToken ?? '',
-        });
-        post(route('login'), {
-            onFinish: () => reset('password'),
         });
     };
 
@@ -67,7 +66,8 @@ export default function Login({
                     </p>
                 </div>
 
-                {/* 1-Click Demo Accounts Banner */}
+                {/* 1-Click Demo Accounts Banner (local environments only) */}
+                {demoLoginEnabled && (
                 <div className="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 space-y-2">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-indigo-400 text-center">
                         ⚡ Quick Demo Accounts (Password: password)
@@ -101,6 +101,7 @@ export default function Login({
                         </button>
                     </div>
                 </div>
+                )}
 
                 {status && (
                     <div className="text-xs font-medium text-emerald-400 text-center">

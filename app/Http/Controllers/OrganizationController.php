@@ -3,16 +3,22 @@
 namespace App\Http\Controllers;
 
 use App\Models\Country;
+use App\Models\Currency;
+use App\Models\IssueAttachment;
 use App\Models\Organization;
 use App\Models\OrganizationMember;
 use App\Models\SubscriptionPlan;
 use App\Models\SubscriptionPlanPrice;
+use App\Models\TestSubmissionAttachment;
 use App\Models\User;
 use App\Services\BillingGatewayResolver;
+use App\Services\SubscriptionExpiryService;
 use Illuminate\Http\Client\HttpClientException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
@@ -20,8 +26,11 @@ use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class OrganizationController extends Controller
 {
-    public function index(Request $request, BillingGatewayResolver $gatewayResolver): Response
-    {
+    public function index(
+        Request $request,
+        BillingGatewayResolver $gatewayResolver,
+        SubscriptionExpiryService $expiryService,
+    ): Response {
         $memberships = OrganizationMember::with(['organization' => fn ($query) => $query
             ->withCount(['projects', 'members'])
             ->with(['country', 'currentSubscription.plan', 'latestSubscription.plan'])])
@@ -29,11 +38,20 @@ class OrganizationController extends Controller
             ->latest('updated_at')
             ->get();
 
+        $memberships->each(function (OrganizationMember $membership) use ($expiryService): void {
+            $organization = $membership->organization;
+            $subscription = $organization->currentSubscription;
+            if ($subscription && $subscription->provider !== 'free' && $subscription->current_period_end?->isPast()) {
+                $expiryService->synchronizeOrganization($organization);
+                $organization->unsetRelation('currentSubscription');
+                $organization->unsetRelation('latestSubscription');
+            }
+        });
+
         return Inertia::render('Organizations/Index', [
             'organizations' => $memberships->map(function (OrganizationMember $membership): array {
                 $organization = $membership->organization;
-                $subscription = $organization->currentSubscription()->with('plan')->first()
-                    ?? $organization->latestSubscription()->with('plan')->first();
+                $subscription = $organization->currentSubscription ?? $organization->latestSubscription;
 
                 return [
                     'id' => $organization->id,
@@ -121,7 +139,23 @@ class OrganizationController extends Controller
             ->where('subscription_plan_id', $plan->id)
             ->where('currency_id', $country->billing_currency_id)
             ->where('is_active', true)
+            ->with('currency')
             ->first();
+
+        if (! $price && ! $plan->is_free) {
+            $usdCurrencyId = Currency::query()
+                ->where('currency_code', 'USD')
+                ->value('id');
+
+            if ($usdCurrencyId) {
+                $price = SubscriptionPlanPrice::query()
+                    ->where('subscription_plan_id', $plan->id)
+                    ->where('currency_id', $usdCurrencyId)
+                    ->where('is_active', true)
+                    ->with('currency')
+                    ->first();
+            }
+        }
 
         if (! $price) {
             return back()->withErrors([
@@ -129,27 +163,29 @@ class OrganizationController extends Controller
             ]);
         }
 
+        $billingCurrency = $price->currency;
+
         if ($plan->is_free && $request->user()->free_organization_claimed_at !== null) {
             return back()->withErrors([
                 'subscription_plan_id' => 'The free organization plan can only be claimed once per user.',
             ]);
         }
 
-        if (! $plan->is_free && ! filled(config("services.{$country->billingCurrency->payment_gateway}.secret"))) {
+        if (! $plan->is_free && ! filled(config("services.{$billingCurrency->payment_gateway}.secret"))) {
             return back()->withErrors([
                 'subscription_plan_id' => 'Configure the payment gateway credentials before starting checkout.',
             ]);
         }
 
         $autoRenew = ! $plan->is_free && (bool) ($validated['auto_renew'] ?? false);
-        $gateway = $gatewayResolver->forCurrency($country->billingCurrency);
-        if ($autoRenew && ! $gateway->supportsAutomaticRenewalCurrency($country->billingCurrency->currency_code)) {
+        $gateway = $gatewayResolver->forCurrency($billingCurrency);
+        if ($autoRenew && ! $gateway->supportsAutomaticRenewalCurrency($billingCurrency->currency_code)) {
             return back()->withErrors([
                 'auto_renew' => 'Automatic renewal is not available in this billing currency.',
             ]);
         }
 
-        [$organization, $subscription] = DB::transaction(function () use ($request, $validated, $plan, $country, $price, $autoRenew): array {
+        [$organization, $subscription] = DB::transaction(function () use ($request, $validated, $plan, $country, $price, $billingCurrency, $autoRenew): array {
             $user = User::whereKey($request->user()->id)->lockForUpdate()->firstOrFail();
             if ($plan->is_free && $user->free_organization_claimed_at !== null) {
                 return [null, null];
@@ -171,9 +207,9 @@ class OrganizationController extends Controller
             $subscription = $organization->subscriptions()->create([
                 'subscription_plan_id' => $plan->id,
                 'subscription_plan_price_id' => $price->id,
-                'currency_code' => $country->billingCurrency->currency_code,
+                'currency_code' => $billingCurrency->currency_code,
                 'amount_minor' => $price->amount_minor,
-                'provider' => $plan->is_free ? 'free' : $country->billingCurrency->payment_gateway,
+                'provider' => $plan->is_free ? 'free' : $billingCurrency->payment_gateway,
                 'status' => $plan->is_free ? 'active' : 'pending',
                 'current_period_start' => $plan->is_free ? now() : null,
                 'auto_renew' => false,
@@ -217,5 +253,63 @@ class OrganizationController extends Controller
 
         return redirect()->route('projects.index', ['organization_id' => $organization->id])
             ->with('success', 'Organization created successfully.');
+    }
+
+    public function update(Request $request, Organization $organization): RedirectResponse
+    {
+        $this->authorizeOrganizationAdmin($request, $organization);
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'logo' => ['nullable', 'url:http,https', 'max:2048'],
+        ]);
+
+        $organization->update([
+            'name' => $validated['name'],
+            'logo' => $validated['logo'] ?: null,
+        ]);
+
+        return redirect()->back()->with('success', 'Organization updated successfully.');
+    }
+
+    public function destroy(Request $request, Organization $organization): RedirectResponse
+    {
+        $this->authorizeOrganizationAdmin($request, $organization);
+
+        DB::transaction(function () use ($organization): void {
+            $projectIds = $organization->projects()->pluck('id');
+            $submissionPaths = TestSubmissionAttachment::query()
+                ->whereHas('submission', fn ($query) => $query->whereIn('project_id', $projectIds))
+                ->pluck('file_path')
+                ->all();
+            $issuePaths = IssueAttachment::query()
+                ->whereHas('issue', fn ($query) => $query->whereIn('project_id', $projectIds))
+                ->pluck('file_url')
+                ->all();
+            $paths = array_values(array_filter([...$submissionPaths, ...$issuePaths]));
+
+            $organization->delete();
+
+            if ($paths !== []) {
+                DB::afterCommit(function () use ($paths): void {
+                    Storage::disk('local')->delete($paths);
+                });
+            }
+        });
+
+        return redirect()->route('organizations.index')->with('success', 'Organization deleted successfully.');
+    }
+
+    private function authorizeOrganizationAdmin(Request $request, Organization $organization): void
+    {
+        $isAdmin = OrganizationMember::query()
+            ->where('organization_id', $organization->id)
+            ->where('user_id', $request->user()->id)
+            ->where('role', 'ADMIN')
+            ->exists();
+
+        if (! $isAdmin) {
+            abort(403, 'Only organization admins can manage organization settings.');
+        }
     }
 }

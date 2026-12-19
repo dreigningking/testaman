@@ -10,6 +10,7 @@ use App\Models\OrganizationMember;
 use App\Models\ProjectMember;
 use App\Models\User;
 use App\Services\OrganizationSeatService;
+use App\Services\SubscriptionExpiryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -64,13 +65,17 @@ class OrganizationMemberController extends Controller
         }
 
         $token = Str::random(40);
-        $invitation = DB::transaction(function () use ($organization, $request, $validated, $email, $token, $seatService): ?OrganizationInvitation {
+        $inviteResult = DB::transaction(function () use ($organization, $request, $validated, $email, $token, $seatService): array {
             $lockedOrganization = Organization::whereKey($organization->id)->lockForUpdate()->firstOrFail();
             if ($seatService->isFull($lockedOrganization)) {
-                return null;
+                return ['status' => 'full', 'invitation' => null];
             }
 
-            return $lockedOrganization->invitations()->create([
+            if ($lockedOrganization->invitations()->whereRaw('LOWER(email) = ?', [$email])->where('status', 'PENDING')->exists()) {
+                return ['status' => 'duplicate', 'invitation' => null];
+            }
+
+            $invitation = $lockedOrganization->invitations()->create([
                 'email' => $email,
                 'role' => $validated['role'],
                 'invited_by_id' => $request->user()->id,
@@ -78,8 +83,16 @@ class OrganizationMemberController extends Controller
                 'status' => 'PENDING',
                 'expires_at' => now()->addDays(7),
             ]);
+
+            return ['status' => 'created', 'invitation' => $invitation];
         });
 
+        if ($inviteResult['status'] === 'duplicate') {
+            return redirect()->back()->withErrors(['email' => 'A pending invitation already exists for this email.']);
+        }
+
+        /** @var OrganizationInvitation|null $invitation */
+        $invitation = $inviteResult['invitation'];
         if (! $invitation) {
             return redirect()->back()->withErrors([
                 'email' => 'The organization has no available member seats. Upgrade the organization plan to invite this person.',
@@ -92,7 +105,7 @@ class OrganizationMemberController extends Controller
             route('organization-invitations.show', $token),
         ));
 
-        if ($user) {
+        if ($user && $user->hasVerifiedEmail()) {
             Notification::create([
                 'user_id' => $user->id,
                 'title' => 'Organization Invitation',
@@ -155,16 +168,31 @@ class OrganizationMemberController extends Controller
             'role' => ['required', 'in:ADMIN,PROJECT_MANAGER,FINANCE_MANAGER,MEMBER'],
         ]);
 
-        if ($member->user_id === $organization->created_by_id && $validated['role'] !== 'ADMIN') {
+        $outcome = DB::transaction(function () use ($organization, $member, $validated): string {
+            $lockedOrganization = Organization::whereKey($organization->id)->lockForUpdate()->firstOrFail();
+            $lockedMember = OrganizationMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedMember->user_id === $lockedOrganization->created_by_id && $validated['role'] !== 'ADMIN') {
+                return 'creator';
+            }
+
+            if ($lockedMember->role === 'ADMIN' && $validated['role'] !== 'ADMIN'
+                && $lockedOrganization->members()->where('role', 'ADMIN')->count() <= 1) {
+                return 'last_admin';
+            }
+
+            $lockedMember->update(['role' => $validated['role']]);
+
+            return 'updated';
+        });
+
+        if ($outcome === 'creator') {
             return redirect()->back()->withErrors(['role' => 'The organization creator must remain an admin.']);
         }
 
-        if ($member->role === 'ADMIN' && $validated['role'] !== 'ADMIN'
-            && $organization->members()->where('role', 'ADMIN')->count() <= 1) {
+        if ($outcome === 'last_admin') {
             return redirect()->back()->withErrors(['role' => 'An organization must retain at least one admin.']);
         }
-
-        $member->update(['role' => $validated['role']]);
 
         return redirect()->back()->with('success', 'Organization member role updated.');
     }
@@ -174,37 +202,75 @@ class OrganizationMemberController extends Controller
         $this->organizationAdmin($request, $organization);
         $this->ensureMemberBelongsToOrganization($member, $organization);
 
-        if ($member->user_id === $organization->created_by_id) {
+        $outcome = DB::transaction(function () use ($request, $organization, $member): string {
+            $lockedOrganization = Organization::whereKey($organization->id)->lockForUpdate()->firstOrFail();
+            $lockedMember = OrganizationMember::whereKey($member->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedMember->user_id === $lockedOrganization->created_by_id) {
+                return 'creator';
+            }
+
+            if ($lockedMember->role === 'ADMIN' && $lockedOrganization->members()->where('role', 'ADMIN')->count() <= 1) {
+                return 'last_admin';
+            }
+
+            $projectIds = $lockedOrganization->projects()->pluck('id');
+            $adminProjectIds = ProjectMember::whereIn('project_id', $projectIds)
+                ->where('user_id', $lockedMember->user_id)
+                ->where('role', 'ADMIN')
+                ->pluck('project_id');
+
+            if ($adminProjectIds->isNotEmpty()) {
+                $projectsWithOtherAdmins = ProjectMember::whereIn('project_id', $adminProjectIds)
+                    ->where('role', 'ADMIN')
+                    ->where('user_id', '!=', $lockedMember->user_id)
+                    ->distinct()
+                    ->pluck('project_id');
+
+                $soleAdminProjectIds = $adminProjectIds->diff($projectsWithOtherAdmins);
+
+                if ($soleAdminProjectIds->isNotEmpty()) {
+                    if (! $lockedOrganization->isInSubscriptionRecovery()) {
+                        return 'sole_project_admin';
+                    }
+
+                    // During subscription recovery, transfer project ADMIN ownership to the acting org admin to avoid deadlock.
+                    foreach ($soleAdminProjectIds as $soleProjectId) {
+                        ProjectMember::updateOrCreate(
+                            [
+                                'project_id' => $soleProjectId,
+                                'user_id' => $request->user()->id,
+                            ],
+                            [
+                                'role' => 'ADMIN',
+                                'status' => 'ACTIVE',
+                            ],
+                        );
+                    }
+                }
+            }
+
+            $lockedMember->delete();
+            ProjectMember::whereIn('project_id', $projectIds)
+                ->where('user_id', $lockedMember->user_id)
+                ->delete();
+
+            return 'deleted';
+        });
+
+        if ($outcome === 'creator') {
             return redirect()->back()->withErrors(['member' => 'The organization creator cannot be removed.']);
         }
 
-        if ($member->role === 'ADMIN' && $organization->members()->where('role', 'ADMIN')->count() <= 1) {
+        if ($outcome === 'last_admin') {
             return redirect()->back()->withErrors(['member' => 'An organization must retain at least one admin.']);
         }
 
-        $projectIds = $organization->projects()->pluck('id');
-        $adminMemberships = ProjectMember::whereIn('project_id', $projectIds)
-            ->where('user_id', $member->user_id)
-            ->where('role', 'ADMIN')
-            ->get();
-
-        foreach ($adminMemberships as $adminMembership) {
-            if (ProjectMember::where('project_id', $adminMembership->project_id)
-                ->where('role', 'ADMIN')
-                ->where('user_id', '!=', $member->user_id)
-                ->doesntExist()) {
-                return redirect()->back()->withErrors([
-                    'member' => 'Assign another project admin before removing this member from the organization.',
-                ]);
-            }
+        if ($outcome === 'sole_project_admin') {
+            return redirect()->back()->withErrors([
+                'member' => 'Assign another project admin before removing this member from the organization.',
+            ]);
         }
-
-        DB::transaction(function () use ($member, $projectIds): void {
-            $member->delete();
-            ProjectMember::whereIn('project_id', $projectIds)
-                ->where('user_id', $member->user_id)
-                ->delete();
-        });
 
         return redirect()->back()->with('success', 'Organization member removed.');
     }
@@ -239,6 +305,7 @@ class OrganizationMemberController extends Controller
             ] : null,
             'isInvitee' => $isInvitee,
             'existingAccount' => $existingAccount,
+            'successMessage' => session('success'),
         ]);
     }
 
@@ -246,12 +313,35 @@ class OrganizationMemberController extends Controller
         Request $request,
         string $token,
         OrganizationSeatService $seatService,
+        SubscriptionExpiryService $expiryService,
     ): RedirectResponse {
-        $invitation = OrganizationInvitation::where('token', $token)->where('status', 'PENDING')->firstOrFail();
+        $invitation = OrganizationInvitation::where('token', $token)->firstOrFail();
         $this->ensureInvitationEmailMatches($invitation, $request->user());
 
-        $result = DB::transaction(function () use ($invitation, $request, $seatService): string {
+        if ($invitation->status === 'INVALID') {
+            return redirect()->route('organization-invitations.show', $token)->withErrors([
+                'invitation' => 'The organization has no available member seats. This invitation is no longer valid.',
+            ]);
+        }
+
+        if ($invitation->status === 'EXPIRED') {
+            return redirect()->route('organization-invitations.show', $token)->withErrors([
+                'invitation' => 'This invitation has expired.',
+            ]);
+        }
+
+        if ($invitation->status !== 'PENDING') {
+            abort(404);
+        }
+
+        $result = DB::transaction(function () use ($invitation, $request, $seatService, $expiryService): string {
             $lockedInvitation = OrganizationInvitation::whereKey($invitation->id)->lockForUpdate()->firstOrFail();
+            if ($lockedInvitation->status === 'INVALID') {
+                return 'full';
+            }
+            if ($lockedInvitation->status === 'EXPIRED') {
+                return 'expired';
+            }
             if ($lockedInvitation->status !== 'PENDING') {
                 abort(404);
             }
@@ -264,6 +354,8 @@ class OrganizationMemberController extends Controller
             }
 
             $organization = Organization::whereKey($lockedInvitation->organization_id)->lockForUpdate()->firstOrFail();
+            $expiryService->synchronizeOrganization($organization);
+            $organization->unsetRelation('currentSubscription');
             if (! $organization->hasActiveSubscription()) {
                 return 'subscription_inactive';
             }
@@ -299,17 +391,17 @@ class OrganizationMemberController extends Controller
         });
 
         if ($result === 'expired') {
-            return redirect()->back()->withErrors(['invitation' => 'This invitation has expired.']);
+            return redirect()->route('organization-invitations.show', $token)->withErrors(['invitation' => 'This invitation has expired.']);
         }
 
         if ($result === 'full') {
-            return redirect()->back()->withErrors([
+            return redirect()->route('organization-invitations.show', $token)->withErrors([
                 'invitation' => 'The organization has no available member seats. This invitation is no longer valid.',
             ]);
         }
 
         if ($result === 'subscription_inactive') {
-            return redirect()->back()->withErrors([
+            return redirect()->route('organization-invitations.show', $token)->withErrors([
                 'invitation' => 'This organization subscription is inactive. Contact an organization finance manager.',
             ]);
         }

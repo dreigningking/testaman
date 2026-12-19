@@ -79,8 +79,6 @@ class GeographySeeder extends Seeder
                 ];
             }
 
-            $iso3 = $this->nullableString($countryData['iso3'] ?? null);
-
             $countryRecords[] = [
                 'code' => $code,
                 'name' => $name,
@@ -168,16 +166,6 @@ class GeographySeeder extends Seeder
         $trimmed = trim((string) $value);
 
         return $trimmed !== '' ? $trimmed : null;
-    }
-
-    private function nullableInt(mixed $value): ?int
-    {
-        return is_numeric($value) ? (int) $value : null;
-    }
-
-    private function nullableFloat(mixed $value): ?float
-    {
-        return is_numeric($value) ? (float) $value : null;
     }
 
     private function paymentGateway(string $currencyCode): string

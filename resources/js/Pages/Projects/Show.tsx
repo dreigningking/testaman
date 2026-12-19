@@ -1,5 +1,5 @@
-import React from 'react';
-import { Head, Link } from '@inertiajs/react';
+import React, { useState } from 'react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { 
   FolderKanban, 
@@ -7,17 +7,14 @@ import {
   FileText, 
   PlayCircle, 
   CheckSquare, 
-  Clock, 
-  AlertCircle, 
-  CheckCircle2, 
   Code2, 
-  Plus, 
   Globe, 
   ArrowRight,
-  ShieldCheck,
-  UserCheck,
   Activity,
-  Smartphone
+  Smartphone,
+  Edit3,
+  Trash2,
+  X
 } from 'lucide-react';
 
 interface Stats {
@@ -25,6 +22,7 @@ interface Stats {
     total_developers: number;
     total_pages: number;
     total_sessions: number;
+    total_submissions: number;
     total_issues: number;
     pending_issues: number;
     assigned_issues: number;
@@ -49,38 +47,21 @@ interface Props {
 }
 
 export default function Show({ project, userRole, stats, recentActivities, allProjects }: Props) {
-    const projectNavigation = [
-        {
-            label: 'Overview',
-            href: route('projects.show', project.id),
-            active: route().current('projects.show', project.id),
-            icon: FolderKanban,
-        },
-        {
-            label: 'Paths',
-            href: route('projects.paths.index', project.id),
-            active: route().current('projects.paths.*', project.id),
-            icon: PlayCircle,
-        },
-        {
-            label: 'Pages',
-            href: route('projects.pages.index', project.id),
-            active: route().current('projects.pages.*', project.id),
-            icon: FileText,
-        },
-        {
-            label: 'Issues',
-            href: route('projects.issues.index', project.id),
-            active: route().current('projects.issues.*', project.id),
-            icon: CheckSquare,
-        },
-        {
-            label: 'Members',
-            href: route('projects.members.index', project.id),
-            active: route().current('projects.members.*', project.id),
-            icon: Users,
-        },
-    ];
+    const [editModalOpen, setEditModalOpen] = useState(false);
+    const editForm = useForm({
+        name: project.name ?? '',
+        description: project.description ?? '',
+        url: project.url ?? '',
+        is_open_to_testers: Boolean(project.is_open_to_testers),
+        auto_approve_testers: Boolean(project.auto_approve_testers),
+    });
+
+    const submitEditProject = (event: React.FormEvent) => {
+        event.preventDefault();
+        editForm.put(route('projects.update', project.id), {
+            onSuccess: () => setEditModalOpen(false),
+        });
+    };
 
     return (
         <AuthenticatedLayout project={project} userRole={userRole} allProjects={allProjects}>
@@ -123,14 +104,6 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                         {userRole === 'ADMIN' && (
                             <>
                                 <Link
-                                    href={route('projects.paths.index', project.id)}
-                                    className="inline-flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
-                                >
-                                    <PlayCircle className="w-4 h-4 text-emerald-400" />
-                                    <span>Manage Paths</span>
-                                </Link>
-
-                                <Link
                                     href={route('projects.pages.index', project.id)}
                                     className="inline-flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
                                 >
@@ -145,6 +118,38 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                                     <Users className="w-4 h-4 text-purple-400" />
                                     <span>Invite Team</span>
                                 </Link>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        editForm.clearErrors();
+                                        editForm.setData({
+                                            name: project.name ?? '',
+                                            description: project.description ?? '',
+                                            url: project.url ?? '',
+                                            is_open_to_testers: Boolean(project.is_open_to_testers),
+                                            auto_approve_testers: Boolean(project.auto_approve_testers),
+                                        });
+                                        setEditModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl border border-slate-700 transition-colors"
+                                >
+                                    <Edit3 className="w-4 h-4 text-slate-300" />
+                                    <span>Edit Project</span>
+                                </button>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        if (confirm(`Delete "${project.name}" and all its pages, paths, sessions, and issues? This cannot be undone.`)) {
+                                            router.delete(route('projects.destroy', project.id));
+                                        }
+                                    }}
+                                    className="inline-flex items-center space-x-2 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs font-semibold px-4 py-2.5 rounded-xl border border-rose-500/30 transition-colors"
+                                >
+                                    <Trash2 className="w-4 h-4" />
+                                    <span>Delete Project</span>
+                                </button>
                             </>
                         )}
 
@@ -187,28 +192,10 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                         </Link>
                         </div>
                     </div>
-
-                    <nav aria-label="Project navigation" className="relative z-10 mt-6 flex flex-wrap gap-2 border-t border-slate-800 pt-4">
-                        {projectNavigation.map(({ label, href, active, icon: Icon }) => (
-                            <Link
-                                key={label}
-                                href={href}
-                                aria-current={active ? 'page' : undefined}
-                                className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all ${
-                                    active
-                                        ? 'border border-indigo-500/40 bg-indigo-600/20 text-indigo-300 shadow-sm'
-                                        : 'text-slate-400 hover:bg-slate-900/60 hover:text-slate-200'
-                                }`}
-                            >
-                                <Icon className="h-4 w-4" />
-                                <span>{label}</span>
-                            </Link>
-                        ))}
-                    </nav>
                 </div>
 
                 {/* Stat Grid Cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className="grid grid-cols-2 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                     <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-5 space-y-2">
                         <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
                             <span>Testers / Developers</span>
@@ -247,17 +234,31 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
 
                     <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-5 space-y-2">
                         <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
-                            <span>Total Issues</span>
-                            <CheckSquare className="w-4 h-4 text-rose-400" />
+                            <span>Test Submissions</span>
+                            <FileText className="w-4 h-4 text-emerald-400" />
                         </div>
                         <div className="text-2xl font-extrabold text-white flex items-baseline space-x-2">
-                            <span>{stats.total_issues}</span>
-                            <span className="text-xs text-slate-500 font-normal">issues reported</span>
+                            <span>{stats.total_submissions}</span>
+                            <span className="text-xs text-slate-500 font-normal">submitted</span>
                         </div>
                     </div>
+
+                    {userRole !== 'TESTER' && (
+                        <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-5 space-y-2">
+                            <div className="flex items-center justify-between text-slate-400 text-xs font-medium">
+                                <span>Total Issues</span>
+                                <CheckSquare className="w-4 h-4 text-rose-400" />
+                            </div>
+                            <div className="text-2xl font-extrabold text-white flex items-baseline space-x-2">
+                                <span>{stats.total_issues}</span>
+                                <span className="text-xs text-slate-500 font-normal">issues reported</span>
+                            </div>
+                        </div>
+                    )}
                 </div>
 
-                {/* Issues Breakdown Section */}
+                {/* Issues Breakdown Section (Reviewers & Developers only) */}
+                {userRole !== 'TESTER' && (
                 <div className="bg-slate-900/60 border border-slate-800/80 rounded-3xl p-6 space-y-6">
                     <div className="flex items-center justify-between">
                         <h2 className="text-base font-bold text-white flex items-center space-x-2">
@@ -300,6 +301,7 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                         </div>
                     </div>
                 </div>
+                )}
 
                 {/* Recent Activity Stream */}
                 <div className="bg-slate-900/60 border border-slate-800/80 rounded-3xl p-6 space-y-4">
@@ -327,6 +329,125 @@ export default function Show({ project, userRole, stats, recentActivities, allPr
                     )}
                 </div>
             </div>
+
+            {editModalOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+                    <div className="w-full max-w-lg space-y-5 rounded-3xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+                        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                            <h2 className="flex items-center gap-2 text-base font-bold text-white">
+                                <FolderKanban className="h-5 w-5 text-indigo-400" />
+                                <span>Edit Project</span>
+                            </h2>
+                            <button
+                                type="button"
+                                onClick={() => setEditModalOpen(false)}
+                                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </div>
+
+                        <form onSubmit={submitEditProject} className="space-y-4">
+                            <div>
+                                <label htmlFor="edit-project-name" className="mb-1 block text-xs font-semibold text-slate-300">
+                                    Project Name *
+                                </label>
+                                <input
+                                    id="edit-project-name"
+                                    type="text"
+                                    required
+                                    maxLength={255}
+                                    value={editForm.data.name}
+                                    onChange={(event) => editForm.setData('name', event.target.value)}
+                                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-200"
+                                />
+                                {editForm.errors.name && <p className="mt-1 text-xs text-rose-400">{editForm.errors.name}</p>}
+                            </div>
+
+                            <div>
+                                <label htmlFor="edit-project-description" className="mb-1 block text-xs font-semibold text-slate-300">
+                                    Description
+                                </label>
+                                <textarea
+                                    id="edit-project-description"
+                                    rows={3}
+                                    value={editForm.data.description}
+                                    onChange={(event) => editForm.setData('description', event.target.value)}
+                                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-200"
+                                />
+                                {editForm.errors.description && <p className="mt-1 text-xs text-rose-400">{editForm.errors.description}</p>}
+                            </div>
+
+                            <div>
+                                <label htmlFor="edit-project-url" className="mb-1 block text-xs font-semibold text-slate-300">
+                                    Target Application URL (Optional)
+                                </label>
+                                <input
+                                    id="edit-project-url"
+                                    type="url"
+                                    placeholder="https://example.com"
+                                    value={editForm.data.url}
+                                    onChange={(event) => editForm.setData('url', event.target.value)}
+                                    className="w-full rounded-xl border border-slate-800 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-200"
+                                />
+                                {editForm.errors.url && <p className="mt-1 text-xs text-rose-400">{editForm.errors.url}</p>}
+                            </div>
+
+                            <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={editForm.data.is_open_to_testers}
+                                        onChange={(event) =>
+                                            editForm.setData((prev) => ({
+                                                ...prev,
+                                                is_open_to_testers: event.target.checked,
+                                                auto_approve_testers: event.target.checked ? prev.auto_approve_testers : false,
+                                            }))
+                                        }
+                                        className="mt-0.5 rounded border-slate-700 bg-slate-900 text-indigo-500"
+                                    />
+                                    <span>
+                                        <strong className="block text-white">Open to crowd testers in marketplace</strong>
+                                        Allow matching testers to discover and apply to test this project.
+                                    </span>
+                                </label>
+                                {editForm.data.is_open_to_testers && (
+                                    <label className="flex items-start gap-2.5 pl-6 text-xs text-slate-300 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={editForm.data.auto_approve_testers}
+                                            onChange={(event) => editForm.setData('auto_approve_testers', event.target.checked)}
+                                            className="mt-0.5 rounded border-slate-700 bg-slate-900 text-indigo-500"
+                                        />
+                                        <span>
+                                            <strong className="block text-white">Auto-approve matching applicants</strong>
+                                            Automatically approve testers when organization member seats are available.
+                                        </span>
+                                    </label>
+                                )}
+                            </div>
+
+                            <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setEditModalOpen(false)}
+                                    className="rounded-xl px-4 py-2 text-xs font-medium text-slate-400 hover:text-white"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={editForm.processing}
+                                    className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                                >
+                                    {editForm.processing ? 'Saving…' : 'Save Changes'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </AuthenticatedLayout>
     );
 }

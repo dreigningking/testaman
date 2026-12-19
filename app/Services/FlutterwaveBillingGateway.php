@@ -6,7 +6,6 @@ use App\BillingGateway;
 use App\Models\Currency;
 use App\Models\Organization;
 use App\Models\OrganizationSubscription;
-use App\Models\SubscriptionPlanPrice;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -212,18 +211,6 @@ class FlutterwaveBillingGateway implements BillingGateway
         $this->request()->put(
             '/subscriptions/'.rawurlencode($subscription->provider_subscription_id).'/'.$action,
         )->throw();
-    }
-
-    public function changeSubscriptionPlan(
-        OrganizationSubscription $subscription,
-        SubscriptionPlanPrice $price,
-    ): void {
-        throw new RuntimeException('Changing a Flutterwave plan requires a new subscription checkout.');
-    }
-
-    public function createBillingPortalSession(Organization $organization): string
-    {
-        throw new RuntimeException('Flutterwave does not provide a hosted billing portal for this integration.');
     }
 
     public function verifyWebhook(string $payload, ?string $signatureHeader): array

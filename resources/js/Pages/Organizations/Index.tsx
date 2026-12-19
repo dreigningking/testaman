@@ -1,7 +1,7 @@
-import React from 'react';
-import { Head, Link, useForm } from '@inertiajs/react';
+import React, { useState } from 'react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Building2, FolderKanban, Plus, Users } from 'lucide-react';
+import { Building2, Edit3, FolderKanban, Plus, Trash2, Users, X } from 'lucide-react';
 
 interface Organization {
     id: number;
@@ -59,7 +59,22 @@ const formatPrice = (amountMinor: number, currency: string, exponent: number) =>
         maximumFractionDigits: exponent,
     }).format(amountMinor / (10 ** exponent));
 
+const resolvePlanPrice = (plan: SubscriptionPlan, currencyCode?: string) => {
+    if (!currencyCode) {
+        return undefined;
+    }
+
+    return plan.prices.find((price) => price.currency_code === currencyCode)
+        ?? (!plan.is_free ? plan.prices.find((price) => price.currency_code === 'USD') : undefined);
+};
+
 export default function Index({ organizations, countries, plans, freeOrganizationAvailable }: Props) {
+    const [editingOrganization, setEditingOrganization] = useState<Organization | null>(null);
+    const editForm = useForm<{ name: string; logo: string }>({
+        name: '',
+        logo: '',
+    });
+
     const { data, setData, post, processing, errors } = useForm<{
         name: string;
         logo: string;
@@ -75,11 +90,24 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
     });
     const selectedPlan = plans.find((plan) => plan.id === Number(data.subscription_plan_id));
     const selectedCountry = countries.find((country) => country.id === Number(data.country_id));
-    const selectedPrice = selectedPlan?.prices.find((price) => price.currency_code === selectedCountry?.currency_code);
+    const selectedPrice = selectedPlan ? resolvePlanPrice(selectedPlan, selectedCountry?.currency_code) : undefined;
 
     const submit = (event: React.FormEvent) => {
         event.preventDefault();
         post(route('organizations.store'));
+    };
+
+    const submitEditOrganization = (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!editingOrganization) {
+            return;
+        }
+        editForm.put(route('organizations.update', editingOrganization.id), {
+            onSuccess: () => {
+                setEditingOrganization(null);
+                editForm.reset();
+            },
+        });
     };
 
     return (
@@ -148,7 +176,7 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                                     : organization.subscription?.status ?? 'Subscription pending'}
                                         </span>
                                     </div>
-                                    <div className="flex flex-wrap gap-x-4 gap-y-2">
+                                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                                         <Link
                                             href={route('organizations.subscription.show', organization.id)}
                                             className="text-xs font-semibold text-indigo-300 hover:text-indigo-200"
@@ -161,6 +189,36 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                         >
                                             Manage organization members
                                         </Link>
+                                        {organization.role === 'ADMIN' && (
+                                            <>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setEditingOrganization(organization);
+                                                        editForm.setData({
+                                                            name: organization.name,
+                                                            logo: organization.logo ?? '',
+                                                        });
+                                                    }}
+                                                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-300 hover:text-white"
+                                                >
+                                                    <Edit3 className="h-3.5 w-3.5" />
+                                                    Edit
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        if (confirm(`Delete "${organization.name}" and all of its projects? This cannot be undone.`)) {
+                                                            router.delete(route('organizations.destroy', organization.id));
+                                                        }
+                                                    }}
+                                                    className="inline-flex items-center gap-1 text-xs font-semibold text-rose-400 hover:text-rose-300"
+                                                >
+                                                    <Trash2 className="h-3.5 w-3.5" />
+                                                    Delete
+                                                </button>
+                                            </>
+                                        )}
                                     </div>
                                 </div>
                             </div>
@@ -187,22 +245,23 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                 value={data.country_id}
                                 onChange={(event) => {
                                     const countryId = event.target.value ? Number(event.target.value) : '';
-                                    setData('country_id', countryId);
                                     const country = countries.find((item) => item.id === Number(countryId));
-                                    const firstAvailablePlan = plans.find((plan) =>
-                                        plan.prices.some((price) =>
-                                            price.currency_code === country?.currency_code
-                                            && price.configured
-                                            && (!plan.is_free || freeOrganizationAvailable),
-                                        ),
-                                    );
-                                    if (firstAvailablePlan) {
-                                        setData('subscription_plan_id', firstAvailablePlan.id);
-                                        const price = firstAvailablePlan.prices.find(
-                                            (item) => item.currency_code === country?.currency_code,
-                                        );
-                                        setData('auto_renew', Boolean(!firstAvailablePlan.is_free && price?.auto_renew_supported));
-                                    }
+                                    const firstAvailablePlan = plans.find((plan) => {
+                                        const resolvedPrice = resolvePlanPrice(plan, country?.currency_code);
+                                        return Boolean(resolvedPrice?.configured) && (!plan.is_free || freeOrganizationAvailable);
+                                    });
+                                    const resolvedPrice = firstAvailablePlan
+                                        ? resolvePlanPrice(firstAvailablePlan, country?.currency_code)
+                                        : undefined;
+
+                                    setData((previous) => ({
+                                        ...previous,
+                                        country_id: countryId,
+                                        subscription_plan_id: firstAvailablePlan ? firstAvailablePlan.id : previous.subscription_plan_id,
+                                        auto_renew: firstAvailablePlan
+                                            ? Boolean(!firstAvailablePlan.is_free && resolvedPrice?.auto_renew_supported)
+                                            : previous.auto_renew,
+                                    }));
                                 }}
                                 required
                                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100"
@@ -221,7 +280,7 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                         </div>
                         <div className="grid gap-3 md:grid-cols-3">
                             {plans.map((plan) => {
-                                const price = plan.prices.find((item) => item.currency_code === selectedCountry?.currency_code);
+                                const price = resolvePlanPrice(plan, selectedCountry?.currency_code);
                                 const disabled = !price?.configured || (plan.is_free && !freeOrganizationAvailable);
                                 const selected = Number(data.subscription_plan_id) === plan.id;
 
@@ -239,8 +298,11 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                             checked={selected}
                                             disabled={disabled}
                                             onChange={() => {
-                                                setData('subscription_plan_id', plan.id);
-                                                setData('auto_renew', Boolean(!plan.is_free && price?.auto_renew_supported));
+                                                setData((previous) => ({
+                                                    ...previous,
+                                                    subscription_plan_id: plan.id,
+                                                    auto_renew: Boolean(!plan.is_free && price?.auto_renew_supported),
+                                                }));
                                             }}
                                             className="sr-only"
                                         />
@@ -269,7 +331,7 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                                         )}
                                         {price && !price.configured && !plan.is_free && (
                                             <p className="mt-3 text-[11px] text-amber-300">
-                                                Add {price.payment_gateway === 'paystack' ? 'PAYSTACK_SECRET_KEY' : 'FLUTTERWAVE_SECRET_KEY'} to the app environment to enable checkout.
+                                                Online checkout is currently unavailable for this region. Please contact support.
                                             </p>
                                         )}
                                     </label>
@@ -335,6 +397,69 @@ export default function Index({ organizations, countries, plans, freeOrganizatio
                         </button>
                     </form>
             </div>
+
+            {editingOrganization && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
+                    <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
+                        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                            <h2 className="text-base font-bold text-white">Edit organization</h2>
+                            <button
+                                type="button"
+                                onClick={() => setEditingOrganization(null)}
+                                className="text-slate-400 hover:text-white"
+                            >
+                                <X className="h-5 w-5" />
+                            </button>
+                        </div>
+                        <form onSubmit={submitEditOrganization} className="space-y-4">
+                            <div>
+                                <label htmlFor="edit-org-name" className="mb-1 block text-xs font-semibold text-slate-300">
+                                    Organization name
+                                </label>
+                                <input
+                                    id="edit-org-name"
+                                    value={editForm.data.name}
+                                    onChange={(event) => editForm.setData('name', event.target.value)}
+                                    required
+                                    maxLength={255}
+                                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100"
+                                />
+                                {editForm.errors.name && <p className="mt-1 text-xs text-rose-400">{editForm.errors.name}</p>}
+                            </div>
+                            <div>
+                                <label htmlFor="edit-org-logo" className="mb-1 block text-xs font-semibold text-slate-300">
+                                    Logo URL (optional)
+                                </label>
+                                <input
+                                    id="edit-org-logo"
+                                    type="url"
+                                    value={editForm.data.logo}
+                                    onChange={(event) => editForm.setData('logo', event.target.value)}
+                                    placeholder="https://example.com/logo.png"
+                                    className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100"
+                                />
+                                {editForm.errors.logo && <p className="mt-1 text-xs text-rose-400">{editForm.errors.logo}</p>}
+                            </div>
+                            <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setEditingOrganization(null)}
+                                    className="rounded-xl px-4 py-2 text-xs font-medium text-slate-400 hover:text-white"
+                                >
+                                    Cancel
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={editForm.processing}
+                                    className="rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
+                                >
+                                    {editForm.processing ? 'Saving…' : 'Save changes'}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </AuthenticatedLayout>
     );
 }

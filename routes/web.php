@@ -3,6 +3,7 @@
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\InvitationController;
 use App\Http\Controllers\IssueController;
+use App\Http\Controllers\MarketplaceController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\OrganizationController;
 use App\Http\Controllers\OrganizationMemberController;
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
     if (auth()->check()) {
-        return redirect()->route('organizations.index');
+        return redirect()->route('dashboard');
     }
 
     return redirect()->route('login');
@@ -30,7 +31,7 @@ Route::get('/', function () {
 Route::get('/organization-invitations/{token}', [OrganizationMemberController::class, 'showInvitation'])
     ->name('organization-invitations.show');
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/organization-invitations/{token}/accept', [OrganizationMemberController::class, 'acceptInvitation'])
         ->name('organization-invitations.accept');
     Route::post('/organization-invitations/{token}/decline', [OrganizationMemberController::class, 'declineInvitation'])
@@ -47,7 +48,7 @@ Route::post('/flutterwave/webhook', PaymentWebhookController::class)
     ->defaults('provider', 'flutterwave')
     ->name('flutterwave.webhook');
 
-Route::middleware('auth')->group(function () {
+Route::middleware(['auth', 'verified'])->group(function () {
     Route::post('/project-invitations/{token}/accept', [InvitationController::class, 'accept'])
         ->name('project-invitations.accept');
     Route::post('/project-invitations/{token}/decline', [InvitationController::class, 'decline'])
@@ -60,6 +61,8 @@ Route::middleware(['auth', 'verified', 'organization.subscription.active'])->gro
     // Organizations
     Route::get('/organizations', [OrganizationController::class, 'index'])->name('organizations.index');
     Route::post('/organizations', [OrganizationController::class, 'store'])->name('organizations.store');
+    Route::put('/organizations/{organization}', [OrganizationController::class, 'update'])->name('organizations.update');
+    Route::delete('/organizations/{organization}', [OrganizationController::class, 'destroy'])->name('organizations.destroy');
     Route::get('/organizations/{organization}/subscription', [OrganizationSubscriptionController::class, 'show'])
         ->name('organizations.subscription.show');
     Route::patch('/organizations/{organization}/billing-country', [OrganizationSubscriptionController::class, 'updateBillingCountry'])
@@ -70,8 +73,6 @@ Route::middleware(['auth', 'verified', 'organization.subscription.active'])->gro
         ->name('organizations.subscription.cancel');
     Route::post('/organizations/{organization}/subscription/resume-auto-renewal', [OrganizationSubscriptionController::class, 'resumeAutoRenewal'])
         ->name('organizations.subscription.resume');
-    Route::post('/organizations/{organization}/subscription/billing-portal', [OrganizationSubscriptionController::class, 'billingPortal'])
-        ->name('organizations.subscription.portal');
     Route::get('/organizations/{organization}/members', [OrganizationMemberController::class, 'index'])
         ->name('organizations.members.index');
     Route::post('/organizations/{organization}/members/invite', [OrganizationMemberController::class, 'invite'])
@@ -87,6 +88,11 @@ Route::middleware(['auth', 'verified', 'organization.subscription.active'])->gro
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
+    // Marketplace (Crowdsourcing)
+    Route::get('/marketplace', [MarketplaceController::class, 'index'])->name('marketplace.index');
+    Route::post('/marketplace/projects/{project}/apply', [MarketplaceController::class, 'apply'])->name('marketplace.apply');
+    Route::post('/marketplace/applications/{application}/withdraw', [MarketplaceController::class, 'withdraw'])->name('marketplace.withdraw');
+
     // Projects
     Route::get('/projects', [ProjectController::class, 'index'])->name('projects.index');
     Route::post('/projects', [ProjectController::class, 'store'])->name('projects.store');
@@ -100,6 +106,8 @@ Route::middleware(['auth', 'verified', 'organization.subscription.active'])->gro
     Route::patch('/projects/{project}/members/{member}/role', [ProjectMemberController::class, 'updateRole'])->name('projects.members.role');
     Route::delete('/projects/{project}/members/{member}', [ProjectMemberController::class, 'destroy'])->name('projects.members.destroy');
     Route::delete('/projects/{project}/invitations/{invitation}', [ProjectMemberController::class, 'destroyInvitation'])->name('projects.invitations.destroy');
+    Route::post('/projects/{project}/applications/{application}/approve', [ProjectMemberController::class, 'approveApplication'])->name('projects.applications.approve');
+    Route::post('/projects/{project}/applications/{application}/reject', [ProjectMemberController::class, 'rejectApplication'])->name('projects.applications.reject');
 
     // Pages & Sections
     Route::get('/projects/{project}/paths', [TestPathController::class, 'index'])->name('projects.paths.index');
@@ -132,13 +140,19 @@ Route::middleware(['auth', 'verified', 'organization.subscription.active'])->gro
     Route::put('/test-profiles/{profile}', [TestProfileController::class, 'update'])->name('test-profiles.update');
     Route::delete('/test-profiles/{profile}', [TestProfileController::class, 'destroy'])->name('test-profiles.destroy');
 
-    // Test Sessions & Guided Runner
+    // Test Sessions, Path Workspace & Submissions
+    Route::get('/projects/{project}/paths/{path}/workspace', [TestPathController::class, 'workspace'])->name('projects.paths.workspace');
+    Route::post('/projects/{project}/submissions/upload-chunk', [TestSubmissionController::class, 'uploadChunk'])->name('projects.submissions.upload-chunk');
+    Route::post('/projects/{project}/paths/{path}/submissions', [TestSubmissionController::class, 'storeFromPath'])->name('projects.paths.submissions.store');
     Route::post('/projects/{project}/test-sessions/start', [TestSessionController::class, 'start'])->name('test-sessions.start');
     Route::get('/test-sessions/{session}/runner', [TestSessionController::class, 'runner'])->name('test-sessions.runner');
     Route::post('/test-sessions/{session}/navigate', [TestSessionController::class, 'navigate'])->name('test-sessions.navigate');
     Route::post('/test-sessions/{session}/complete', [TestSessionController::class, 'complete'])->name('test-sessions.complete');
+    Route::post('/test-sessions/{session}/abandon', [TestSessionController::class, 'abandon'])->name('test-sessions.abandon');
     Route::post('/test-sessions/{session}/submissions', [TestSubmissionController::class, 'store'])->name('test-submissions.store');
     Route::get('/projects/{project}/submissions', [TestSubmissionController::class, 'index'])->name('projects.submissions.index');
+    Route::post('/submissions/{submission}/review', [TestSubmissionController::class, 'markReviewed'])->name('test-submissions.review');
+    Route::post('/submissions/{submission}/comments', [TestSubmissionController::class, 'storeComment'])->name('test-submissions.comments.store');
     Route::delete('/submissions/{submission}', [TestSubmissionController::class, 'destroy'])->name('test-submissions.destroy');
     Route::get('/submission-attachments/{attachment}', [TestSubmissionController::class, 'showAttachment'])->name('test-submissions.attachments.show');
 

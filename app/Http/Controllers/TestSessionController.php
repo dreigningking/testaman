@@ -3,11 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
-use App\Models\Issue;
 use App\Models\Project;
-use App\Models\ProjectMember;
+use App\Models\TesterProfile;
 use App\Models\TestPath;
+use App\Models\TestProfile;
 use App\Models\TestSession;
+use App\Models\TestSubmission;
+use App\Models\TestSubmissionAttachment;
+use App\Services\TestProfileMatcher;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -17,13 +20,14 @@ use Inertia\Response;
 
 class TestSessionController extends Controller
 {
-    public function start(Request $request, Project $project): RedirectResponse
+    public function start(Request $request, Project $project, TestProfileMatcher $matcher): RedirectResponse
     {
-        $member = ProjectMember::where('project_id', $project->id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $role = $project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
 
-        if (! in_array($member->role, ['ADMIN', 'TESTER'], true)) {
+        if (! in_array($role, ['ADMIN', 'TESTER'], true)) {
             abort(403, 'Only project admins and testers can start a test session.');
         }
 
@@ -38,7 +42,48 @@ class TestSessionController extends Controller
                 'integer',
                 Rule::exists('test_paths', 'id')->where('project_id', $project->id),
             ],
+            'tester_profile_id' => [
+                $role === 'TESTER' ? 'required' : 'nullable',
+                'integer',
+                Rule::exists('tester_profiles', 'id')
+                    ->where('user_id', $request->user()->id),
+            ],
+            'detected_screen_width' => ['nullable', 'integer', 'min:100', 'max:10000'],
+            'detected_screen_height' => ['nullable', 'integer', 'min:100', 'max:10000'],
         ]);
+
+        $projectProfile = TestProfile::where('project_id', $project->id)
+            ->findOrFail($validated['test_profile_id']);
+        $detectedWidth = isset($validated['detected_screen_width']) ? (int) $validated['detected_screen_width'] : null;
+        $detectedHeight = isset($validated['detected_screen_height']) ? (int) $validated['detected_screen_height'] : null;
+
+        $testerProfile = null;
+        if (! empty($validated['tester_profile_id'])) {
+            $testerProfile = TesterProfile::where('user_id', $request->user()->id)
+                ->findOrFail($validated['tester_profile_id']);
+        }
+
+        if ($role === 'TESTER' || $testerProfile !== null) {
+            if (! $testerProfile) {
+                return redirect()->back()->withErrors([
+                    'tester_profile_id' => 'Select one of your matching device profiles before starting a test.',
+                ]);
+            }
+
+            $mismatches = $matcher->mismatchReasons(
+                $projectProfile,
+                $testerProfile,
+                $detectedWidth,
+                $detectedHeight,
+                $matcher->hasScreenSizeRequirement($projectProfile),
+            );
+
+            if ($mismatches !== []) {
+                return redirect()->back()->withErrors([
+                    'tester_profile_id' => implode(' ', $mismatches),
+                ]);
+            }
+        }
 
         $path = TestPath::with('pages')
             ->where('project_id', $project->id)
@@ -56,7 +101,10 @@ class TestSessionController extends Controller
             'project_id' => $project->id,
             'test_path_id' => $path->id,
             'user_id' => $request->user()->id,
-            'test_profile_id' => $validated['test_profile_id'],
+            'test_profile_id' => $projectProfile->id,
+            'tester_profile_id' => $testerProfile?->id,
+            'detected_screen_width' => $detectedWidth,
+            'detected_screen_height' => $detectedHeight,
             'current_page_id' => $firstPage->id,
             'status' => 'IN_PROGRESS',
             'started_at' => now(),
@@ -78,9 +126,14 @@ class TestSessionController extends Controller
         $this->authorizeActiveSession($session, $user->id);
 
         $project = Project::findOrFail($session->project_id);
-        $member = ProjectMember::where('project_id', $project->id)
-            ->where('user_id', $user->id)
-            ->firstOrFail();
+        $userRole = $project->effectiveRoleFor($user);
+        if ($userRole === null) {
+            abort(404);
+        }
+
+        if (! in_array($userRole, ['ADMIN', 'TESTER'], true)) {
+            abort(403, 'Only project admins and testers can operate a test session.');
+        }
 
         $pages = $session->test_path_id
             ? $session->testPath()->with('pages')->firstOrFail()->pages
@@ -96,7 +149,6 @@ class TestSessionController extends Controller
         }
         $currentPage->load('sections');
 
-        // Determine page index and total pages
         $pageIds = $pages->pluck('id')->toArray();
         $currentIndex = array_search($currentPage->id, $pageIds);
         if ($currentIndex === false) {
@@ -106,25 +158,32 @@ class TestSessionController extends Controller
         $previousPageId = $currentIndex > 0 ? $pageIds[$currentIndex - 1] : null;
         $nextPageId = $currentIndex < count($pageIds) - 1 ? $pageIds[$currentIndex + 1] : null;
 
-        // Fetch issues for this page in this session
-        $issues = Issue::with(['reportedBy', 'assignedTo', 'section', 'attachments'])
-            ->where('page_id', $currentPage->id)
+        $pageSubmissions = TestSubmission::with(['section:id,title', 'attachments'])
             ->where('test_session_id', $session->id)
-            ->latest()
-            ->get();
+            ->where('page_id', $currentPage->id)
+            ->where('user_id', $user->id)
+            ->latest('submitted_at')
+            ->get()
+            ->each(function (TestSubmission $submission): void {
+                $submission->attachments->each(function (TestSubmissionAttachment $attachment): void {
+                    $attachment->setAttribute('url', route('test-submissions.attachments.show', $attachment->id));
+                });
+            });
 
         $session->update(['last_activity_at' => now()]);
+        $session->load(['testProfile', 'testerProfile']);
+        $session->testProfile?->makeVisible('test_credentials');
 
         return Inertia::render('TestSessions/Runner', [
-            'session' => $session->load('testProfile'),
+            'session' => $session,
             'project' => $project,
-            'userRole' => $member->role,
+            'userRole' => $userRole,
             'submissionLimits' => [
                 'max_attachments' => config('platform.test_submissions.max_attachments'),
                 'max_attachment_size_mb' => (int) (config('platform.test_submissions.max_attachment_size_kb') / 1024),
             ],
             'currentPage' => $currentPage,
-            'issues' => $issues,
+            'submissions' => $pageSubmissions,
             'pageProgress' => [
                 'current_index' => $currentIndex + 1,
                 'total_pages' => count($pageIds),
@@ -139,9 +198,14 @@ class TestSessionController extends Controller
     public function navigate(Request $request, TestSession $session): RedirectResponse
     {
         $this->authorizeActiveSession($session, $request->user()->id);
-        ProjectMember::where('project_id', $session->project_id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $project = Project::findOrFail($session->project_id);
+        $role = $project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
+        if (! in_array($role, ['ADMIN', 'TESTER'], true)) {
+            abort(403, 'Only project admins and testers can operate a test session.');
+        }
 
         $validated = $request->validate([
             'page_id' => [
@@ -170,9 +234,14 @@ class TestSessionController extends Controller
     public function complete(Request $request, TestSession $session): RedirectResponse
     {
         $this->authorizeActiveSession($session, $request->user()->id);
-        ProjectMember::where('project_id', $session->project_id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $project = Project::findOrFail($session->project_id);
+        $role = $project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
+        if (! in_array($role, ['ADMIN', 'TESTER'], true)) {
+            abort(403, 'Only project admins and testers can operate a test session.');
+        }
 
         $session->update([
             'status' => 'COMPLETED',
@@ -185,8 +254,35 @@ class TestSessionController extends Controller
             'message' => "Completed test session {$session->session_code}",
         ]);
 
-        return redirect()->route('projects.show', $session->project_id)
-            ->with('success', 'Test session completed successfully!');
+        return redirect()->route('projects.paths.index', $session->project_id)
+            ->with('success', 'Test session completed successfully! Choose another path to test.');
+    }
+
+    public function abandon(Request $request, TestSession $session): RedirectResponse
+    {
+        $this->authorizeActiveSession($session, $request->user()->id);
+        $project = Project::findOrFail($session->project_id);
+        $role = $project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
+        if (! in_array($role, ['ADMIN', 'TESTER'], true)) {
+            abort(403, 'Only project admins and testers can operate a test session.');
+        }
+
+        $session->update([
+            'status' => 'ABANDONED',
+            'last_activity_at' => now(),
+        ]);
+
+        ActivityLog::create([
+            'project_id' => $session->project_id,
+            'user_id' => $request->user()->id,
+            'message' => "Discarded test session {$session->session_code}",
+        ]);
+
+        return redirect()->route('projects.paths.index', $session->project_id)
+            ->with('success', 'Test session discarded.');
     }
 
     private function authorizeActiveSession(TestSession $session, int $userId): void

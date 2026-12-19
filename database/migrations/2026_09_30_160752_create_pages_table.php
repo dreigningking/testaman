@@ -58,7 +58,7 @@ return new class extends Migration
      */
     public function down(): void
     {
-        Schema::dropIfExists('test_paths_pages');
+        Schema::dropIfExists('test_path_pages');
         Schema::dropIfExists('test_paths');
         Schema::dropIfExists('sections');
         Schema::dropIfExists('pages');

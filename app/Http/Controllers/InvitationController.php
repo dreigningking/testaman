@@ -9,6 +9,7 @@ use App\Models\OrganizationMember;
 use App\Models\ProjectMember;
 use App\Models\User;
 use App\Services\OrganizationSeatService;
+use App\Services\SubscriptionExpiryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -59,20 +60,44 @@ class InvitationController extends Controller
         Request $request,
         string $token,
         OrganizationSeatService $seatService,
+        SubscriptionExpiryService $expiryService,
     ): RedirectResponse {
         $invitation = Invitation::with('project.organization')
             ->where('token', $token)
-            ->where('status', 'PENDING')
             ->firstOrFail();
 
         $user = $request->user();
         $this->ensureInvitationEmailMatches($invitation, $user);
 
-        $result = DB::transaction(function () use ($invitation, $user, $seatService): string {
+        if ($invitation->status === 'INVALID') {
+            return redirect()->route('project-invitations.show', $token)->withErrors([
+                'invitation' => 'The organization has no available member seats. This invitation is no longer valid.',
+            ]);
+        }
+
+        if ($invitation->status === 'EXPIRED') {
+            return redirect()->route('project-invitations.show', $token)->withErrors([
+                'invitation' => 'This invitation has expired.',
+            ]);
+        }
+
+        if ($invitation->status !== 'PENDING') {
+            abort(404);
+        }
+
+        $result = DB::transaction(function () use ($invitation, $user, $seatService, $expiryService): string {
             $lockedInvitation = Invitation::with('project.organization')
                 ->whereKey($invitation->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            if ($lockedInvitation->status === 'INVALID') {
+                return 'full';
+            }
+
+            if ($lockedInvitation->status === 'EXPIRED') {
+                return 'expired';
+            }
 
             if ($lockedInvitation->status !== 'PENDING') {
                 abort(404);
@@ -88,6 +113,8 @@ class InvitationController extends Controller
             $organization = $lockedInvitation->project->organization;
             if ($organization) {
                 $organization = Organization::whereKey($organization->id)->lockForUpdate()->firstOrFail();
+                $expiryService->synchronizeOrganization($organization);
+                $organization->unsetRelation('currentSubscription');
                 if (! $organization->hasActiveSubscription()) {
                     return 'subscription_inactive';
                 }
@@ -142,7 +169,7 @@ class InvitationController extends Controller
         });
 
         if ($result === 'expired') {
-            return redirect()->back()->withErrors(['invitation' => 'This invitation has expired.']);
+            return redirect()->route('project-invitations.show', $token)->withErrors(['invitation' => 'This invitation has expired.']);
         }
 
         if ($result === 'full') {

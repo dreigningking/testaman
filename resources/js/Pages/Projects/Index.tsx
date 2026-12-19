@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Head, useForm, Link } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { 
@@ -39,13 +39,26 @@ export default function Index({ projects, organizations, currentOrganizationId }
     const [searchTerm, setSearchTerm] = useState('');
     const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('ALL');
 
+    const resolveInitialOrgId = () => {
+        if (currentOrganizationId && organizations.some((org) => org.id === currentOrganizationId)) {
+            return currentOrganizationId;
+        }
+        return organizations[0]?.id || '';
+    };
+
     const { data, setData, post, processing, errors, reset } = useForm({
-        organization_id: currentOrganizationId || organizations[0]?.id || '',
+        organization_id: resolveInitialOrgId(),
         name: '',
         description: '',
         url: '',
         image: '',
+        is_open_to_testers: false as boolean,
+        auto_approve_testers: false as boolean,
     });
+
+    useEffect(() => {
+        setData('organization_id', resolveInitialOrgId());
+    }, [currentOrganizationId, organizations.length]);
 
     const submitCreateProject = (e: React.FormEvent) => {
         e.preventDefault();
@@ -259,13 +272,23 @@ export default function Index({ projects, organizations, currentOrganizationId }
                                 : "You don't belong to any projects yet. Create your first testing project to get started!"}
                         </p>
                         {!searchTerm && selectedRoleFilter === 'ALL' && (
-                            <button
-                                onClick={() => setCreateModalOpen(true)}
-                                className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors shadow-lg shadow-indigo-500/20"
-                            >
-                                <Plus className="w-4 h-4" />
-                                <span>Create Project Now</span>
-                            </button>
+                            organizations.length > 0 ? (
+                                <button
+                                    onClick={() => setCreateModalOpen(true)}
+                                    className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors shadow-lg shadow-indigo-500/20"
+                                >
+                                    <Plus className="w-4 h-4" />
+                                    <span>Create Project Now</span>
+                                </button>
+                            ) : (
+                                <Link
+                                    href={route('organizations.index')}
+                                    className="inline-flex items-center space-x-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors shadow-lg shadow-indigo-500/20"
+                                >
+                                    <Plus className="w-4 h-4" />
+                                    <span>Create an Organization First</span>
+                                </Link>
+                            )
                         )}
                     </div>
                 )}
@@ -347,6 +370,41 @@ export default function Index({ projects, organizations, currentOrganizationId }
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm text-slate-200 placeholder-slate-600 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition-colors"
                                 />
                                 {errors.url && <p className="text-rose-400 text-xs mt-1">{errors.url}</p>}
+                            </div>
+
+                            <div className="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                                <label className="flex items-start gap-2.5 text-xs text-slate-300 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={data.is_open_to_testers}
+                                        onChange={(e) =>
+                                            setData((prev) => ({
+                                                ...prev,
+                                                is_open_to_testers: e.target.checked,
+                                                auto_approve_testers: e.target.checked ? prev.auto_approve_testers : false,
+                                            }))
+                                        }
+                                        className="mt-0.5 rounded border-slate-700 bg-slate-900 text-indigo-500"
+                                    />
+                                    <span>
+                                        <strong className="block text-white">Open to crowd testers in marketplace</strong>
+                                        Allow testers whose device profiles match your required profiles to discover and apply to test this project.
+                                    </span>
+                                </label>
+                                {data.is_open_to_testers && (
+                                    <label className="flex items-start gap-2.5 pl-6 text-xs text-slate-300 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={data.auto_approve_testers}
+                                            onChange={(e) => setData('auto_approve_testers', e.target.checked)}
+                                            className="mt-0.5 rounded border-slate-700 bg-slate-900 text-indigo-500"
+                                        />
+                                        <span>
+                                            <strong className="block text-white">Auto-approve matching applicants</strong>
+                                            Automatically grant matching applicants tester access while organization seats remain available.
+                                        </span>
+                                    </label>
+                                )}
                             </div>
 
                             <div className="pt-4 border-t border-slate-800 flex justify-end space-x-3">

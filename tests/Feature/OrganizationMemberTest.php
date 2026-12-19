@@ -355,6 +355,11 @@ class OrganizationMemberTest extends TestCase
                 ->where('invitation.status', 'INVALID')
                 ->where('invitation.organization.name', $organization->name)
             );
+
+        $this->actingAs($invitee)
+            ->post(route('organization-invitations.accept', $invitation->token))
+            ->assertRedirect(route('organization-invitations.show', $invitation->token))
+            ->assertSessionHasErrors('invitation');
     }
 
     public function test_only_organization_admins_can_manage_roles(): void

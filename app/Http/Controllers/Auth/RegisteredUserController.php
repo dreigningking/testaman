@@ -112,11 +112,17 @@ class RegisteredUserController extends Controller
             'project_invitation_token' => ['nullable', 'string'],
         ]);
 
+        $isInvitedRegistration = $organizationInvitation !== null || $projectInvitation !== null;
+
         $user = User::create([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'password' => Hash::make($validated['password']),
         ]);
+
+        if ($isInvitedRegistration) {
+            $user->forceFill(['email_verified_at' => now()])->save();
+        }
 
         event(new Registered($user));
 

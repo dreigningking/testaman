@@ -8,6 +8,7 @@ use App\Models\Page;
 use App\Models\Project;
 use App\Models\ProjectMember;
 use App\Models\Section;
+use App\Models\TestPath;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 
@@ -83,6 +84,7 @@ class DemoProjectSeeder extends Seeder
             ],
         ];
 
+        $seededPages = [];
         foreach ($pages as $pageData) {
             $sectionTitles = $pageData['sections'];
             unset($pageData['sections']);
@@ -90,6 +92,7 @@ class DemoProjectSeeder extends Seeder
                 ['project_id' => $project->id, 'title' => $pageData['title']],
                 $pageData,
             );
+            $seededPages[] = $page;
 
             foreach ($sectionTitles as $index => $sectionTitle) {
                 Section::query()->firstOrCreate(
@@ -98,6 +101,15 @@ class DemoProjectSeeder extends Seeder
                 );
             }
         }
+
+        $path = TestPath::query()->firstOrCreate(
+            ['project_id' => $project->id, 'name' => 'Full Storefront Walkthrough'],
+        );
+        $syncPayload = [];
+        foreach ($seededPages as $order => $seededPage) {
+            $syncPayload[$seededPage->id] = ['display_order' => $order + 1];
+        }
+        $path->pages()->syncWithoutDetaching($syncPayload);
 
         ActivityLog::query()->firstOrCreate(
             [

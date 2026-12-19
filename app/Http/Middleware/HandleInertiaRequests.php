@@ -35,6 +35,11 @@ class HandleInertiaRequests extends Middleware
             'auth' => [
                 'user' => $request->user(),
             ],
+            'flash' => [
+                'success' => fn () => $request->session()->get('success'),
+                'error' => fn () => $request->session()->get('error'),
+                'status' => fn () => $request->session()->get('status'),
+            ],
             'unreadNotificationCount' => $request->user()
                 ? Notification::where('user_id', $request->user()->id)->where('is_read', false)->count()
                 : 0,

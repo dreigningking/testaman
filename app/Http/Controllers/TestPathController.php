@@ -2,11 +2,17 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Notification;
+use App\Models\OrganizationMember;
 use App\Models\Page;
 use App\Models\Project;
 use App\Models\ProjectMember;
+use App\Models\TesterProfile;
 use App\Models\TestPath;
 use App\Models\TestProfile;
+use App\Models\TestSubmission;
+use App\Models\TestSubmissionAttachment;
+use App\Services\TestProfileMatcher;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -16,19 +22,159 @@ use Inertia\Response;
 
 class TestPathController extends Controller
 {
-    public function index(Request $request, Project $project): Response
+    public function index(Request $request, Project $project, TestProfileMatcher $matcher): Response
     {
-        $this->projectMember($request, $project);
+        $userRole = $this->projectRole($request, $project);
+        $projectProfiles = TestProfile::where('project_id', $project->id)
+            ->orderBy('device_type')
+            ->get();
+        $testerProfiles = TesterProfile::where('user_id', $request->user()->id)
+            ->latest()
+            ->get();
+
+        $profileMatches = [];
+        foreach ($projectProfiles as $required) {
+            $matchingIds = $testerProfiles
+                ->filter(fn (TesterProfile $personal): bool => $matcher->matches($required, $personal))
+                ->pluck('id')
+                ->values()
+                ->all();
+
+            $profileMatches[$required->id] = [
+                'matching_tester_profile_ids' => $matchingIds,
+                'has_screen_requirement' => $matcher->hasScreenSizeRequirement($required),
+            ];
+        }
 
         return Inertia::render('Projects/Paths', [
             'project' => $project,
-            'userRole' => $this->projectMember($request, $project)->role,
+            'userRole' => $userRole,
             'paths' => TestPath::with('pages')
                 ->where('project_id', $project->id)
                 ->orderBy('id')
                 ->get(),
             'pages' => $project->pages()->orderBy('display_order')->get(),
-            'profiles' => TestProfile::where('project_id', $project->id)->orderBy('device_type')->get(),
+            'profiles' => $projectProfiles,
+            'testerProfiles' => $testerProfiles,
+            'profileMatches' => $profileMatches,
+        ]);
+    }
+
+    public function workspace(
+        Request $request,
+        Project $project,
+        TestPath $path,
+        TestProfileMatcher $matcher,
+    ): Response|RedirectResponse {
+        $user = $request->user();
+        $userRole = $this->projectRole($request, $project);
+        $this->ensurePathBelongsToProject($path, $project);
+
+        if (! in_array($userRole, ['ADMIN', 'TESTER'], true)) {
+            abort(403, 'Only project admins and testers can run tests on a path.');
+        }
+
+        $pages = $path->pages()->get();
+        if ($pages->isEmpty()) {
+            return redirect()->route('projects.paths.index', $project->id)
+                ->withErrors(['error' => 'Add at least one page to this testing path before opening it.']);
+        }
+
+        $testProfileId = $request->integer('test_profile_id');
+        $projectProfile = TestProfile::where('project_id', $project->id)->find($testProfileId);
+        if (! $projectProfile) {
+            return redirect()->route('projects.paths.index', $project->id)
+                ->withErrors(['test_profile_id' => 'Choose a valid project test profile before opening this path.']);
+        }
+
+        $testerProfileId = $request->integer('tester_profile_id') ?: null;
+        $testerProfile = null;
+        if ($testerProfileId !== null) {
+            $testerProfile = TesterProfile::where('user_id', $user->id)->find($testerProfileId);
+        }
+
+        if ($userRole === 'TESTER' || $testerProfile !== null) {
+            if (! $testerProfile) {
+                return redirect()->route('projects.paths.index', $project->id)
+                    ->withErrors(['tester_profile_id' => 'Select one of your matching device profiles before opening this path.']);
+            }
+
+            $mismatches = $matcher->mismatchReasons($projectProfile, $testerProfile);
+            if ($mismatches !== []) {
+                return redirect()->route('projects.paths.index', $project->id)
+                    ->withErrors(['tester_profile_id' => implode(' ', $mismatches)]);
+            }
+        }
+
+        $requestedPageId = $request->integer('page_id') ?: null;
+        $currentPage = $requestedPageId ? $pages->firstWhere('id', $requestedPageId) : $pages->first();
+        if (! $currentPage) {
+            $currentPage = $pages->first();
+        }
+        $currentPage->load('sections');
+
+        $pageIds = $pages->pluck('id')->values()->all();
+        $currentIndex = array_search($currentPage->id, $pageIds, true);
+        if ($currentIndex === false) {
+            $currentIndex = 0;
+        }
+
+        $previousPageId = $currentIndex > 0 ? $pageIds[$currentIndex - 1] : null;
+        $nextPageId = $currentIndex < count($pageIds) - 1 ? $pageIds[$currentIndex + 1] : null;
+
+        $pageSubmissions = TestSubmission::with(['section:id,title', 'attachments'])
+            ->where('project_id', $project->id)
+            ->where('test_path_id', $path->id)
+            ->where('test_profile_id', $projectProfile->id)
+            ->where('page_id', $currentPage->id)
+            ->where('user_id', $user->id)
+            ->latest('submitted_at')
+            ->get()
+            ->each(function (TestSubmission $submission): void {
+                $submission->attachments->each(function (TestSubmissionAttachment $attachment): void {
+                    $attachment->setAttribute('url', route('test-submissions.attachments.show', $attachment->id));
+                });
+            });
+
+        $submittedPageIds = TestSubmission::query()
+            ->where('project_id', $project->id)
+            ->where('test_path_id', $path->id)
+            ->where('test_profile_id', $projectProfile->id)
+            ->where('user_id', $user->id)
+            ->distinct()
+            ->pluck('page_id')
+            ->values()
+            ->all();
+
+        $projectProfile->makeVisible('test_credentials');
+
+        return Inertia::render('Projects/PathWorkspace', [
+            'project' => $project,
+            'path' => $path,
+            'userRole' => $userRole,
+            'projectProfile' => $projectProfile,
+            'testerProfile' => $testerProfile,
+            'pages' => $pages->map(fn (Page $p): array => [
+                'id' => $p->id,
+                'title' => $p->title,
+                'capture_preference' => $p->capture_preference,
+            ])->values(),
+            'submittedPageIds' => $submittedPageIds,
+            'currentPage' => $currentPage,
+            'submissions' => $pageSubmissions,
+            'submissionLimits' => [
+                'max_attachments' => (int) config('platform.test_submissions.max_attachments'),
+                'max_attachment_size_mb' => (int) (config('platform.test_submissions.max_attachment_size_kb') / 1024),
+                'chunk_size_bytes' => (int) config('platform.test_submissions.chunk_size_bytes'),
+            ],
+            'pageProgress' => [
+                'current_index' => $currentIndex + 1,
+                'total_pages' => count($pageIds),
+                'previous_page_id' => $previousPageId,
+                'next_page_id' => $nextPageId,
+                'is_first' => $currentIndex === 0,
+                'is_last' => $currentIndex === count($pageIds) - 1,
+            ],
         ]);
     }
 
@@ -40,10 +186,40 @@ class TestPathController extends Controller
             'name' => ['required', 'string', 'max:255', Rule::unique('test_paths')->where('project_id', $project->id)],
         ]);
 
-        TestPath::create([
+        $path = TestPath::create([
             'project_id' => $project->id,
             'name' => $validated['name'],
         ]);
+
+        $orgManagerIds = $project->organization_id !== null
+            ? OrganizationMember::query()
+                ->where('organization_id', $project->organization_id)
+                ->whereIn('role', ['ADMIN', 'PROJECT_MANAGER'])
+                ->pluck('user_id')
+            : collect();
+
+        $recipientIds = ProjectMember::query()
+            ->where('project_id', $project->id)
+            ->pluck('user_id')
+            ->merge($orgManagerIds)
+            ->unique()
+            ->reject(fn (int $userId): bool => $userId === $request->user()->id)
+            ->values();
+
+        $now = now();
+        $rows = $recipientIds->map(fn (int $userId): array => [
+            'user_id' => $userId,
+            'title' => 'New Testing Path Added',
+            'message' => "{$request->user()->name} added testing path \"{$path->name}\" to {$project->name}.",
+            'is_read' => false,
+            'link' => route('projects.paths.index', $project->id),
+            'created_at' => $now,
+            'updated_at' => $now,
+        ])->all();
+
+        if ($rows !== []) {
+            Notification::insert($rows);
+        }
 
         return redirect()->back()->with('success', 'Testing path created.');
     }
@@ -139,22 +315,25 @@ class TestPathController extends Controller
         return redirect()->back()->with('success', 'Path sequence updated.');
     }
 
-    private function projectMember(Request $request, Project $project): ProjectMember
+    private function projectRole(Request $request, Project $project): string
     {
-        return ProjectMember::where('project_id', $project->id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $role = $project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
+
+        return $role;
     }
 
-    private function projectEditor(Request $request, Project $project): ProjectMember
+    private function projectEditor(Request $request, Project $project): string
     {
-        $member = $this->projectMember($request, $project);
+        $role = $this->projectRole($request, $project);
 
-        if (! in_array($member->role, ['ADMIN', 'DEVELOPER'], true)) {
+        if (! in_array($role, ['ADMIN', 'DEVELOPER'], true)) {
             abort(403, 'Only project admins and developers can edit testing paths.');
         }
 
-        return $member;
+        return $role;
     }
 
     private function ensurePathBelongsToProject(TestPath $path, Project $project): void

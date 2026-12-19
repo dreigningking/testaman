@@ -16,8 +16,18 @@ class Project extends Model
         'description',
         'url',
         'image',
+        'is_open_to_testers',
+        'auto_approve_testers',
         'created_by_id',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'is_open_to_testers' => 'boolean',
+            'auto_approve_testers' => 'boolean',
+        ];
+    }
 
     public function creator()
     {
@@ -42,6 +52,11 @@ class Project extends Model
     public function invitations()
     {
         return $this->hasMany(Invitation::class);
+    }
+
+    public function testerApplications()
+    {
+        return $this->hasMany(ProjectTesterApplication::class);
     }
 
     public function pages()
@@ -77,5 +92,29 @@ class Project extends Model
     public function activities()
     {
         return $this->hasMany(ActivityLog::class)->latest();
+    }
+
+    public function effectiveRoleFor(User $user): ?string
+    {
+        $projectRole = ProjectMember::query()
+            ->where('project_id', $this->id)
+            ->where('user_id', $user->id)
+            ->value('role');
+
+        if ($projectRole !== null) {
+            return $projectRole;
+        }
+
+        if ($this->organization_id === null) {
+            return null;
+        }
+
+        $isOrgManager = OrganizationMember::query()
+            ->where('organization_id', $this->organization_id)
+            ->where('user_id', $user->id)
+            ->whereIn('role', ['ADMIN', 'PROJECT_MANAGER'])
+            ->exists();
+
+        return $isOrgManager ? 'ADMIN' : null;
     }
 }

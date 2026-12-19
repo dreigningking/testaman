@@ -22,10 +22,8 @@ class SendSubscriptionExpiryNotices extends Command
             ->with(['organization.billingManagers.user', 'plan'])
             ->whereIn('status', ['active', 'past_due'])
             ->whereNull('expiry_notice_sent_at')
-            ->whereBetween('current_period_end', [
-                now()->addDays(3)->subMinute(),
-                now()->addDays(3),
-            ])
+            ->where('current_period_end', '>', now())
+            ->where('current_period_end', '<=', now()->addDays(3))
             ->get();
 
         foreach ($subscriptions as $subscription) {

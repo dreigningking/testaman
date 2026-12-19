@@ -5,7 +5,6 @@ namespace App\Services;
 use App\BillingGateway;
 use App\Models\Organization;
 use App\Models\OrganizationSubscription;
-use App\Models\SubscriptionPlanPrice;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use InvalidArgumentException;
@@ -140,18 +139,6 @@ class PaystackBillingGateway implements BillingGateway
             'code' => $subscription->provider_subscription_id,
             'token' => $subscription->provider_management_token,
         ])->throw();
-    }
-
-    public function changeSubscriptionPlan(
-        OrganizationSubscription $subscription,
-        SubscriptionPlanPrice $price,
-    ): void {
-        throw new RuntimeException('Changing a Paystack plan requires a new subscription checkout.');
-    }
-
-    public function createBillingPortalSession(Organization $organization): string
-    {
-        throw new RuntimeException('Paystack does not provide a hosted billing portal for this integration.');
     }
 
     public function verifyWebhook(string $payload, ?string $signatureHeader): array

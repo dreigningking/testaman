@@ -12,13 +12,36 @@ class TestProfile extends Model
     protected $fillable = [
         'project_id',
         'user_id',
+        'name',
         'device_type',
         'operating_system',
         'browser',
+        'min_screen_width',
+        'max_screen_width',
+        'min_screen_height',
+        'max_screen_height',
         'language',
         'currency',
+        'custom_parameters',
+        'test_credentials',
         'additional_information',
     ];
+
+    protected $hidden = [
+        'test_credentials',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'min_screen_width' => 'integer',
+            'max_screen_width' => 'integer',
+            'min_screen_height' => 'integer',
+            'max_screen_height' => 'integer',
+            'custom_parameters' => 'array',
+            'test_credentials' => 'encrypted:array',
+        ];
+    }
 
     public function user()
     {

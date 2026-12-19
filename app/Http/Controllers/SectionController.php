@@ -3,11 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Page;
-use App\Models\ProjectMember;
 use App\Models\Section;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class SectionController extends Controller
 {
@@ -77,16 +76,17 @@ class SectionController extends Controller
         return redirect()->back()->with('success', 'Section deleted.');
     }
 
-    private function projectEditor(Request $request, Page $page): ProjectMember
+    private function projectEditor(Request $request, Page $page): string
     {
-        $member = ProjectMember::where('project_id', $page->project_id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $role = $page->project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
 
-        if (! in_array($member->role, ['ADMIN', 'DEVELOPER'], true)) {
+        if (! in_array($role, ['ADMIN', 'DEVELOPER'], true)) {
             abort(403, 'Only project admins and developers can manage page sections.');
         }
 
-        return $member;
+        return $role;
     }
 }

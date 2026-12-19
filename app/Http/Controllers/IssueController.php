@@ -7,12 +7,10 @@ use App\Models\Issue;
 use App\Models\IssueAttachment;
 use App\Models\IssueHistory;
 use App\Models\Notification;
-use App\Models\Page;
 use App\Models\Project;
 use App\Models\ProjectMember;
-use App\Models\Section;
-use App\Models\TestProfile;
-use App\Models\TestSession;
+use App\Models\TestSubmission;
+use App\Models\TestSubmissionAttachment;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -30,12 +28,18 @@ class IssueController extends Controller
     public function index(Request $request, Project $project): Response
     {
         $user = $request->user();
-        $member = ProjectMember::where('project_id', $project->id)
-            ->where('user_id', $user->id)
-            ->firstOrFail();
+        $userRole = $this->authorizeIssueAccess($request, $project);
 
-        $query = Issue::with(['reportedBy', 'assignedTo', 'page', 'section', 'testProfile', 'attachments'])
-            ->where('project_id', $project->id);
+        $query = Issue::with([
+            'reportedBy',
+            'assignedTo',
+            'page',
+            'section',
+            'testProfile',
+            'testSubmission:id,tag,user_id',
+            'testSubmission.user:id,name',
+            'attachments',
+        ])->where('project_id', $project->id);
 
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
@@ -51,15 +55,15 @@ class IssueController extends Controller
 
         if ($request->filled('search')) {
             $search = $request->input('search');
-            $query->where(function ($q) use ($search) {
+            $query->where(function ($q) use ($search): void {
                 $q->where('title', 'like', "%{$search}%")
                     ->orWhere('description', 'like', "%{$search}%")
                     ->orWhere('issue_code', 'like', "%{$search}%");
             });
         }
 
-        // Developer view filter: option to toggle "My Assigned Issues"
-        if ($member->role === 'DEVELOPER' && $request->boolean('my_assigned_only', true)) {
+        $myAssignedOnly = $userRole === 'DEVELOPER' && $request->boolean('my_assigned_only', true);
+        if ($myAssignedOnly) {
             $query->where('assigned_to_id', $user->id);
         }
 
@@ -70,7 +74,9 @@ class IssueController extends Controller
             ->where('project_id', $project->id)
             ->where('role', 'DEVELOPER')
             ->get()
-            ->pluck('user');
+            ->pluck('user')
+            ->filter()
+            ->values();
 
         $pages = $project->pages;
 
@@ -79,82 +85,87 @@ class IssueController extends Controller
             'issues' => $issues,
             'developers' => $developers,
             'pages' => $pages,
-            'userRole' => $member->role,
-            'filters' => $request->only(['status', 'page_id', 'assigned_to_id', 'search', 'my_assigned_only']),
+            'userRole' => $userRole,
+            'currentUserId' => $user->id,
+            'myAssignedOnly' => $myAssignedOnly,
+            'filters' => $request->only(['status', 'page_id', 'assigned_to_id', 'search']),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $validated = $request->validate([
-            'project_id' => ['required', 'integer', Rule::exists('projects', 'id')],
-            'page_id' => ['required', 'integer'],
-            'section_id' => ['nullable', 'integer'],
-            'test_session_id' => ['nullable', 'integer'],
-            'test_profile_id' => ['required', 'integer'],
+            'test_submission_id' => ['required', 'integer'],
             'title' => ['required', 'string', 'max:255'],
             'description' => ['required', 'string', 'max:10000'],
+            'assigned_to_id' => ['nullable', 'integer'],
             'attachments' => ['nullable', 'array', 'max:'.config('platform.test_submissions.max_attachments')],
             'attachments.*' => [
                 'file',
-                'mimes:jpg,jpeg,png,webp,mp4,webm,mov',
+                'mimes:jpg,jpeg,png,webp,mp4,webm,mov,mkv',
                 'max:'.config('platform.test_submissions.max_attachment_size_kb'),
             ],
         ]);
 
-        $project = Project::findOrFail($validated['project_id']);
+        $submission = TestSubmission::with(['project.organization'])
+            ->find($validated['test_submission_id']);
+        if (! $submission) {
+            abort(404);
+        }
+
+        $project = $submission->project;
+        $userRole = $this->authorizeIssueAccess($request, $project);
+
         if ($project->organization && ! $project->organization->hasActiveSubscription()) {
             return redirect()->route('organizations.subscription.show', $project->organization_id)
-                ->with('error', 'This organization subscription is inactive. Renew it to report issues.');
+                ->with('error', 'This organization subscription is inactive. Renew it to raise issues.');
         }
 
-        $member = ProjectMember::where('project_id', $project->id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
-        if (! in_array($member->role, ['ADMIN', 'TESTER'], true)) {
-            abort(403, 'Only project admins and testers can report issues.');
+        if ($submission->processing_status !== 'READY') {
+            return redirect()->back()->withErrors([
+                'test_submission_id' => 'Wait for this submission’s media to finish processing before raising an issue.',
+            ]);
         }
 
-        $page = Page::where('project_id', $project->id)->findOrFail($validated['page_id']);
-        if (! empty($validated['section_id'])) {
-            Section::where('page_id', $page->id)->findOrFail($validated['section_id']);
-        }
-
-        $profile = TestProfile::where('project_id', $project->id)->findOrFail($validated['test_profile_id']);
-        $session = null;
-        if (! empty($validated['test_session_id'])) {
-            $session = TestSession::whereKey($validated['test_session_id'])
-                ->where('project_id', $project->id)
-                ->where('user_id', $request->user()->id)
-                ->where('status', 'IN_PROGRESS')
-                ->firstOrFail();
-
-            if ($session->test_profile_id !== $profile->id) {
-                return redirect()->back()->withErrors(['test_profile_id' => 'The selected profile does not match this test session.']);
+        $assignedToId = null;
+        if (! empty($validated['assigned_to_id'])) {
+            if ($userRole !== 'ADMIN') {
+                abort(403, 'Only project admins can assign issues.');
             }
 
-            if ($session->test_path_id
-                && ! $session->testPath()->firstOrFail()->pages()->where('pages.id', $page->id)->exists()) {
-                abort(404);
-            }
+            $request->validate([
+                'assigned_to_id' => [
+                    'integer',
+                    Rule::exists('project_members', 'user_id')
+                        ->where('project_id', $project->id)
+                        ->where('role', 'DEVELOPER'),
+                ],
+            ]);
+
+            $assignedToId = (int) $validated['assigned_to_id'];
         }
 
         $issueCode = 'ISS-'.Str::upper(Str::random(8));
-
         $storedPaths = [];
+
         try {
-            DB::transaction(function () use ($validated, $request, $project, $session, $page, $profile, $issueCode, &$storedPaths): void {
+            $issue = DB::transaction(function () use ($validated, $request, $project, $submission, $assignedToId, $issueCode, &$storedPaths): Issue {
+                $lockedSubmission = TestSubmission::whereKey($submission->id)->lockForUpdate()->firstOrFail();
+                $status = $assignedToId !== null ? 'ASSIGNED' : 'PENDING';
+
                 $issue = Issue::create([
                     'issue_code' => $issueCode,
                     'project_id' => $project->id,
-                    'test_session_id' => $session?->id,
+                    'test_session_id' => $lockedSubmission->test_session_id,
+                    'test_submission_id' => $lockedSubmission->id,
                     'reported_by_id' => $request->user()->id,
-                    'page_id' => $page->id,
-                    'section_id' => $validated['section_id'] ?? null,
-                    'test_profile_id' => $profile->id,
+                    'assigned_to_id' => $assignedToId,
+                    'page_id' => $lockedSubmission->page_id,
+                    'section_id' => $lockedSubmission->section_id,
+                    'test_profile_id' => $lockedSubmission->test_profile_id,
                     'title' => $validated['title'],
                     'description' => $validated['description'],
-                    'status' => 'PENDING',
+                    'status' => $status,
                 ]);
 
                 foreach ($validated['attachments'] ?? [] as $file) {
@@ -164,28 +175,60 @@ class IssueController extends Controller
                     }
 
                     $storedPaths[] = $path;
+                    $originalName = $file->getClientOriginalName();
+                    $mimeType = $file->getMimeType() ?: 'application/octet-stream';
+                    if ($mimeType === 'video/x-matroska' && str_ends_with(mb_strtolower($originalName), '.webm')) {
+                        $mimeType = 'video/webm';
+                    }
+
                     IssueAttachment::create([
                         'issue_id' => $issue->id,
-                        'file_type' => $file->getMimeType(),
+                        'file_type' => $mimeType,
                         'file_url' => $path,
-                        'file_name' => $file->getClientOriginalName(),
+                        'file_name' => $originalName,
                         'file_size' => $file->getSize(),
                     ]);
                 }
+
+                $lockedSubmission->update([
+                    'review_status' => 'ISSUE_RAISED',
+                    'reviewed_by_id' => $request->user()->id,
+                    'reviewed_at' => now(),
+                ]);
 
                 IssueHistory::create([
                     'issue_id' => $issue->id,
                     'user_id' => $request->user()->id,
                     'action' => 'CREATED',
                     'old_value' => null,
-                    'new_value' => 'PENDING',
+                    'new_value' => $status,
                 ]);
+
+                if ($assignedToId !== null) {
+                    $issue->load('assignedTo');
+                    IssueHistory::create([
+                        'issue_id' => $issue->id,
+                        'user_id' => $request->user()->id,
+                        'action' => 'ASSIGNED',
+                        'old_value' => 'Unassigned',
+                        'new_value' => $issue->assignedTo->name,
+                    ]);
+
+                    Notification::create([
+                        'user_id' => $assignedToId,
+                        'title' => 'Issue Assigned',
+                        'message' => "Issue {$issue->issue_code} has been assigned to you.",
+                        'link' => route('issues.show', $issue->id),
+                    ]);
+                }
 
                 ActivityLog::create([
                     'project_id' => $project->id,
                     'user_id' => $request->user()->id,
-                    'message' => "Reported issue {$issueCode}: {$issue->title}",
+                    'message' => "Raised issue {$issueCode} from submission #{$submission->id}: {$issue->title}",
                 ]);
+
+                return $issue;
             });
         } catch (Throwable $exception) {
             Storage::disk('local')->delete($storedPaths);
@@ -193,7 +236,7 @@ class IssueController extends Controller
             throw $exception;
         }
 
-        return redirect()->back()->with('success', "Issue {$issueCode} reported successfully!");
+        return redirect()->back()->with('success', "Issue {$issue->issue_code} raised successfully!");
     }
 
     public function show(Request $request, Issue $issue): Response
@@ -204,36 +247,43 @@ class IssueController extends Controller
             'section',
             'testProfile',
             'testSession',
+            'testSubmission.user:id,name',
+            'testSubmission.attachments',
             'reportedBy',
             'assignedTo',
             'attachments',
             'history.user',
         ]);
 
-        $member = ProjectMember::where('project_id', $issue->project_id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $userRole = $this->authorizeIssueAccess($request, $issue->project);
         $this->attachSecureMediaUrls($issue);
+
+        if ($issue->testSubmission) {
+            $issue->testSubmission->attachments->each(function (TestSubmissionAttachment $attachment): void {
+                $attachment->setAttribute('url', route('test-submissions.attachments.show', $attachment->id));
+            });
+        }
 
         $developers = ProjectMember::with('user')
             ->where('project_id', $issue->project_id)
             ->where('role', 'DEVELOPER')
             ->get()
-            ->pluck('user');
+            ->pluck('user')
+            ->filter()
+            ->values();
 
         return Inertia::render('Issues/Show', [
             'issue' => $issue,
             'developers' => $developers,
-            'userRole' => $member->role,
+            'userRole' => $userRole,
+            'currentUserId' => $request->user()->id,
         ]);
     }
 
     public function assign(Request $request, Issue $issue): RedirectResponse
     {
-        $member = ProjectMember::where('project_id', $issue->project_id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
-        if ($member->role !== 'ADMIN') {
+        $userRole = $this->authorizeIssueAccess($request, $issue->project);
+        if ($userRole !== 'ADMIN') {
             abort(403, 'Only project admins can assign issues.');
         }
 
@@ -249,8 +299,8 @@ class IssueController extends Controller
 
         $oldAssigned = $issue->assignedTo ? $issue->assignedTo->name : 'Unassigned';
         $issue->assigned_to_id = $validated['assigned_to_id'];
-        $oldStatus = $issue->status;
         $issue->status = 'ASSIGNED';
+        $issue->resolved_at = null;
         $issue->save();
 
         $issue->load('assignedTo');
@@ -286,21 +336,25 @@ class IssueController extends Controller
         ]);
 
         $user = $request->user();
-        $member = ProjectMember::where('project_id', $issue->project_id)
-            ->where('user_id', $user->id)
-            ->firstOrFail();
+        $userRole = $this->authorizeIssueAccess($request, $issue->project);
 
-        if ($member->role !== 'ADMIN'
-            && ($member->role !== 'DEVELOPER' || $issue->assigned_to_id !== $user->id)) {
+        if ($userRole !== 'ADMIN'
+            && ($userRole !== 'DEVELOPER' || $issue->assigned_to_id !== $user->id)) {
             abort(403, 'Only assigned developers or admins can update status.');
         }
 
         $oldStatus = $issue->status;
         $newStatus = $validated['status'];
 
+        if ($oldStatus === $newStatus) {
+            return redirect()->back();
+        }
+
         $issue->status = $newStatus;
         if ($newStatus === 'RESOLVED') {
             $issue->resolved_at = now();
+        } else {
+            $issue->resolved_at = null;
         }
         $issue->save();
 
@@ -312,8 +366,10 @@ class IssueController extends Controller
             'new_value' => $newStatus,
         ]);
 
-        // Notify reporter when issue is resolved
-        if ($newStatus === 'RESOLVED' && $issue->reported_by_id !== $user->id) {
+        if ($newStatus === 'RESOLVED'
+            && $issue->reported_by_id !== $user->id
+            && $issue->reportedBy
+            && in_array($issue->project->effectiveRoleFor($issue->reportedBy), ['ADMIN', 'DEVELOPER'], true)) {
             Notification::create([
                 'user_id' => $issue->reported_by_id,
                 'title' => 'Issue Resolved',
@@ -333,11 +389,13 @@ class IssueController extends Controller
 
     public function reopen(Request $request, Issue $issue): RedirectResponse
     {
-        $member = ProjectMember::where('project_id', $issue->project_id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
-        if ($issue->reported_by_id !== $request->user()->id && $member->role !== 'ADMIN') {
-            abort(403, 'Only the issue reporter or a project admin can reopen an issue.');
+        $userRole = $this->authorizeIssueAccess($request, $issue->project);
+        if ($issue->reported_by_id !== $request->user()->id && $userRole !== 'ADMIN') {
+            abort(403, 'Only the issue raiser or a project admin can reopen an issue.');
+        }
+
+        if ($issue->status !== 'RESOLVED') {
+            return redirect()->back()->withErrors(['status' => 'Only resolved issues can be reopened.']);
         }
 
         $oldStatus = $issue->status;
@@ -353,7 +411,10 @@ class IssueController extends Controller
             'new_value' => 'REOPENED',
         ]);
 
-        if ($issue->assigned_to_id) {
+        if ($issue->assigned_to_id
+            && $issue->assigned_to_id !== $request->user()->id
+            && $issue->assignedTo
+            && in_array($issue->project->effectiveRoleFor($issue->assignedTo), ['ADMIN', 'DEVELOPER'], true)) {
             Notification::create([
                 'user_id' => $issue->assigned_to_id,
                 'title' => 'Issue Reopened',
@@ -374,14 +435,9 @@ class IssueController extends Controller
     public function showAttachment(Request $request, IssueAttachment $attachment): BinaryFileResponse
     {
         $issue = $attachment->issue;
-        if ($issue->reported_by_id !== $request->user()->id) {
-            $member = ProjectMember::where('project_id', $issue->project_id)
-                ->where('user_id', $request->user()->id)
-                ->firstOrFail();
-
-            if (! in_array($member->role, ['ADMIN', 'DEVELOPER'], true)) {
-                abort(404);
-            }
+        $role = $issue->project->effectiveRoleFor($request->user());
+        if (! in_array($role, ['ADMIN', 'DEVELOPER'], true)) {
+            abort(404);
         }
 
         $disk = Storage::disk('local');
@@ -389,11 +445,30 @@ class IssueController extends Controller
             abort(404);
         }
 
+        $contentType = $attachment->file_type;
+        if ($contentType === 'video/x-matroska' && str_ends_with(mb_strtolower($attachment->file_name), '.webm')) {
+            $contentType = 'video/webm';
+        }
+
         return response()->file($disk->path($attachment->file_url), [
-            'Content-Type' => $attachment->file_type,
+            'Content-Type' => $contentType,
             'X-Content-Type-Options' => 'nosniff',
             'Content-Security-Policy' => "default-src 'none'; sandbox",
         ]);
+    }
+
+    private function authorizeIssueAccess(Request $request, Project $project): string
+    {
+        $role = $project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
+
+        if (! in_array($role, ['ADMIN', 'DEVELOPER'], true)) {
+            abort(403, 'Only project admins and developers can access project issues.');
+        }
+
+        return $role;
     }
 
     private function attachSecureMediaUrls(Issue $issue): void

@@ -67,7 +67,7 @@ export default function Pages({ project, pages, userRole }: Props) {
         capture_preference: 'video' as 'video' | 'screenshots',
     });
 
-    const { data: sectionData, setData: setSectionData, post: postSection, put: putSection, processing: sectionProcessing, reset: resetSection } = useForm({
+    const { data: sectionData, setData: setSectionData, post: postSection, put: putSection, processing: sectionProcessing, errors: sectionErrors, reset: resetSection } = useForm({
         title: '',
         description: '',
         features: '',
@@ -199,11 +199,13 @@ export default function Pages({ project, pages, userRole }: Props) {
 
                                     {/* Issue Badges & Admin Actions */}
                                     <div className="flex items-center space-x-4 self-end md:self-center">
-                                        <div className="flex items-center space-x-2 text-xs bg-slate-950/60 px-3 py-1.5 rounded-xl border border-slate-800">
-                                            <CheckSquare className="w-4 h-4 text-indigo-400" />
-                                            <span className="text-slate-300 font-semibold">{page.issue_counts.total} Issues</span>
-                                            <span className="text-rose-400 font-medium">({page.issue_counts.pending} pending)</span>
-                                        </div>
+                                        {userRole !== 'TESTER' && page.issue_counts && (
+                                            <div className="flex items-center space-x-2 text-xs bg-slate-950/60 px-3 py-1.5 rounded-xl border border-slate-800">
+                                                <CheckSquare className="w-4 h-4 text-indigo-400" />
+                                                <span className="text-slate-300 font-semibold">{page.issue_counts.total} Issues</span>
+                                                <span className="text-rose-400 font-medium">({page.issue_counts.pending} pending)</span>
+                                            </div>
+                                        )}
 
                                         {canEdit && (
                                             <div className="flex items-center space-x-1 border-l border-slate-800 pl-3">
@@ -410,6 +412,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setPageData('title', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {pageErrors.title && <p className="mt-1 text-xs text-rose-400">{pageErrors.title}</p>}
                             </div>
 
                             <div>
@@ -421,6 +424,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setPageData('description', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {pageErrors.description && <p className="mt-1 text-xs text-rose-400">{pageErrors.description}</p>}
                             </div>
 
                             <div>
@@ -432,6 +436,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setPageData('url', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {pageErrors.url && <p className="mt-1 text-xs text-rose-400">{pageErrors.url}</p>}
                             </div>
 
                             <div>
@@ -443,6 +448,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setPageData('instructions', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {pageErrors.instructions && <p className="mt-1 text-xs text-rose-400">{pageErrors.instructions}</p>}
                             </div>
 
                             <div>
@@ -454,6 +460,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setPageData('features', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {pageErrors.features && <p className="mt-1 text-xs text-rose-400">{pageErrors.features}</p>}
                             </div>
 
                             <div>
@@ -466,6 +473,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     <option value="video">Video recording (default)</option>
                                     <option value="screenshots">Screenshots</option>
                                 </select>
+                                {pageErrors.capture_preference && <p className="mt-1 text-xs text-rose-400">{pageErrors.capture_preference}</p>}
                             </div>
 
                             <div className="pt-3 border-t border-slate-800 flex justify-end space-x-2">
@@ -511,6 +519,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setSectionData('title', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {sectionErrors.title && <p className="mt-1 text-xs text-rose-400">{sectionErrors.title}</p>}
                             </div>
 
                             <div>
@@ -522,6 +531,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setSectionData('description', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {sectionErrors.description && <p className="mt-1 text-xs text-rose-400">{sectionErrors.description}</p>}
                             </div>
 
                             <div>
@@ -532,6 +542,7 @@ export default function Pages({ project, pages, userRole }: Props) {
                                     onChange={(e) => setSectionData('features', e.target.value)}
                                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-slate-200"
                                 />
+                                {sectionErrors.features && <p className="mt-1 text-xs text-rose-400">{sectionErrors.features}</p>}
                             </div>
 
                             <div className="pt-3 border-t border-slate-800 flex justify-end space-x-2">

@@ -97,6 +97,31 @@ class TestPathTest extends TestCase
         ]);
     }
 
+    public function test_creating_a_path_notifies_other_project_members(): void
+    {
+        $admin = User::factory()->create();
+        $tester = User::factory()->create();
+        $project = $this->createProject($admin);
+        ProjectMember::create([
+            'project_id' => $project->id,
+            'user_id' => $tester->id,
+            'role' => 'TESTER',
+        ]);
+
+        $this->actingAs($admin)->post(route('projects.paths.store', $project->id), [
+            'name' => 'Onboarding Flow',
+        ])->assertRedirect();
+
+        $this->assertDatabaseHas('notifications', [
+            'user_id' => $tester->id,
+            'title' => 'New Testing Path Added',
+        ]);
+        $this->assertDatabaseMissing('notifications', [
+            'user_id' => $admin->id,
+            'title' => 'New Testing Path Added',
+        ]);
+    }
+
     private function createProject(User $admin): Project
     {
         $project = Project::create([

@@ -23,15 +23,37 @@ class NotificationController extends Controller
 
     public function markAsRead(Request $request, Notification $notification): RedirectResponse
     {
-        if ($notification->user_id === $request->user()->id) {
+        if ($notification->user_id !== $request->user()->id) {
+            abort(403, 'You are not authorized to access this notification.');
+        }
+
+        if (! $notification->is_read) {
             $notification->update(['is_read' => true]);
         }
 
-        if ($notification->link) {
+        if ($notification->link && $this->isSafeInternalLink($request, $notification->link)) {
             return redirect($notification->link);
         }
 
         return redirect()->back();
+    }
+
+    private function isSafeInternalLink(Request $request, string $link): bool
+    {
+        if (str_starts_with($link, '/') && ! str_starts_with($link, '//') && ! str_starts_with($link, '/\\')) {
+            return true;
+        }
+
+        $parsed = parse_url($link);
+        if (! is_array($parsed)
+            || ! isset($parsed['host'], $parsed['scheme'])
+            || ! in_array(mb_strtolower($parsed['scheme']), ['http', 'https'], true)) {
+            return false;
+        }
+
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST);
+
+        return in_array($parsed['host'], array_filter([$request->getHost(), $appHost]), true);
     }
 
     public function markAllAsRead(Request $request): RedirectResponse

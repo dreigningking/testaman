@@ -3,13 +3,18 @@
 namespace App\Http\Controllers;
 
 use App\Models\ActivityLog;
+use App\Models\IssueAttachment;
+use App\Models\Notification;
+use App\Models\OrganizationMember;
 use App\Models\Page;
 use App\Models\Project;
 use App\Models\ProjectMember;
 use App\Models\Section;
+use App\Models\TestSubmissionAttachment;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -18,30 +23,47 @@ class PageController extends Controller
 {
     public function index(Request $request, Project $project): Response
     {
-        $pages = Page::with(['sections', 'issues'])
+        $userRole = $project->effectiveRoleFor($request->user());
+        if ($userRole === null) {
+            abort(404);
+        }
+
+        $isReviewer = in_array($userRole, ['ADMIN', 'DEVELOPER'], true);
+
+        $pagesQuery = Page::with('sections')
             ->where('project_id', $project->id)
-            ->orderBy('display_order', 'asc')
+            ->orderBy('display_order', 'asc');
+
+        if ($isReviewer) {
+            $pagesQuery->withCount([
+                'issues as total_issues_count',
+                'issues as pending_issues_count' => fn ($query) => $query->where('status', 'PENDING'),
+                'issues as assigned_issues_count' => fn ($query) => $query->where('status', 'ASSIGNED'),
+                'issues as in_progress_issues_count' => fn ($query) => $query->where('status', 'IN_PROGRESS'),
+                'issues as resolved_issues_count' => fn ($query) => $query->where('status', 'RESOLVED'),
+            ]);
+        }
+
+        $pages = $pagesQuery
             ->get()
-            ->map(function ($page) {
-                $page->issue_counts = [
-                    'total' => $page->issues->count(),
-                    'pending' => $page->issues->where('status', 'PENDING')->count(),
-                    'assigned' => $page->issues->where('status', 'ASSIGNED')->count(),
-                    'in_progress' => $page->issues->where('status', 'IN_PROGRESS')->count(),
-                    'resolved' => $page->issues->where('status', 'RESOLVED')->count(),
-                ];
+            ->map(function (Page $page) use ($isReviewer): Page {
+                if ($isReviewer) {
+                    $page->issue_counts = [
+                        'total' => $page->total_issues_count,
+                        'pending' => $page->pending_issues_count,
+                        'assigned' => $page->assigned_issues_count,
+                        'in_progress' => $page->in_progress_issues_count,
+                        'resolved' => $page->resolved_issues_count,
+                    ];
+                }
 
                 return $page;
             });
 
-        $currentUserMember = ProjectMember::where('project_id', $project->id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
-
         return Inertia::render('Projects/Pages', [
             'project' => $project,
             'pages' => $pages,
-            'userRole' => $currentUserMember->role,
+            'userRole' => $userRole,
         ]);
     }
 
@@ -52,8 +74,8 @@ class PageController extends Controller
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'url' => 'nullable|url|max:255',
-            'image' => 'nullable|string',
+            'url' => 'nullable|url:http,https|max:2048',
+            'image' => 'nullable|url:http,https|max:2048',
             'instructions' => 'nullable|string',
             'features' => 'nullable|string',
             'capture_preference' => 'required|in:video,screenshots',
@@ -79,6 +101,14 @@ class PageController extends Controller
             'message' => "Created page: {$page->title}",
         ]);
 
+        $this->notifyProjectMembers(
+            $project,
+            $request->user()->id,
+            'New Page Added',
+            "{$request->user()->name} added page \"{$page->title}\" to {$project->name}.",
+            route('projects.pages.index', $project->id),
+        );
+
         return redirect()->back()->with('success', 'Page created successfully.');
     }
 
@@ -90,8 +120,8 @@ class PageController extends Controller
         $validated = $request->validate([
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
-            'url' => 'nullable|url|max:255',
-            'image' => 'nullable|string',
+            'url' => 'nullable|url:http,https|max:2048',
+            'image' => 'nullable|url:http,https|max:2048',
             'instructions' => 'nullable|string',
             'features' => 'nullable|string',
             'capture_preference' => 'required|in:video,screenshots',
@@ -166,28 +196,88 @@ class PageController extends Controller
         $this->ensurePageBelongsToProject($page, $project);
 
         $title = $page->title;
-        $page->delete();
 
-        ActivityLog::create([
-            'project_id' => $project->id,
-            'user_id' => $request->user()->id,
-            'message' => "Deleted page: {$title}",
-        ]);
+        DB::transaction(function () use ($page, $project, $request, $title): void {
+            $submissionPaths = TestSubmissionAttachment::query()
+                ->whereHas('submission', fn ($query) => $query->where('page_id', $page->id))
+                ->pluck('file_path')
+                ->all();
+
+            $issuePaths = IssueAttachment::query()
+                ->whereHas('issue', fn ($query) => $query->where('page_id', $page->id))
+                ->pluck('file_url')
+                ->all();
+
+            $paths = array_values(array_filter([...$submissionPaths, ...$issuePaths]));
+
+            $page->delete();
+
+            ActivityLog::create([
+                'project_id' => $project->id,
+                'user_id' => $request->user()->id,
+                'message' => "Deleted page: {$title}",
+            ]);
+
+            if ($paths !== []) {
+                DB::afterCommit(function () use ($paths): void {
+                    Storage::disk('local')->delete($paths);
+                });
+            }
+        });
 
         return redirect()->back()->with('success', 'Page deleted.');
     }
 
-    private function projectEditor(Request $request, Project $project): ProjectMember
+    private function projectEditor(Request $request, Project $project): string
     {
-        $member = ProjectMember::where('project_id', $project->id)
-            ->where('user_id', $request->user()->id)
-            ->firstOrFail();
+        $role = $project->effectiveRoleFor($request->user());
+        if ($role === null) {
+            abort(404);
+        }
 
-        if (! in_array($member->role, ['ADMIN', 'DEVELOPER'], true)) {
+        if (! in_array($role, ['ADMIN', 'DEVELOPER'], true)) {
             abort(403, 'Only project admins and developers can manage project pages.');
         }
 
-        return $member;
+        return $role;
+    }
+
+    private function notifyProjectMembers(
+        Project $project,
+        int $actorId,
+        string $title,
+        string $message,
+        string $link,
+    ): void {
+        $orgManagerIds = $project->organization_id !== null
+            ? OrganizationMember::query()
+                ->where('organization_id', $project->organization_id)
+                ->whereIn('role', ['ADMIN', 'PROJECT_MANAGER'])
+                ->pluck('user_id')
+            : collect();
+
+        $recipientIds = ProjectMember::query()
+            ->where('project_id', $project->id)
+            ->pluck('user_id')
+            ->merge($orgManagerIds)
+            ->unique()
+            ->reject(fn (int $userId): bool => $userId === $actorId)
+            ->values();
+
+        $now = now();
+        $rows = $recipientIds->map(fn (int $userId): array => [
+            'user_id' => $userId,
+            'title' => $title,
+            'message' => $message,
+            'is_read' => false,
+            'link' => $link,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ])->all();
+
+        if ($rows !== []) {
+            Notification::insert($rows);
+        }
     }
 
     private function ensurePageBelongsToProject(Page $page, Project $project): void

@@ -29,7 +29,17 @@ class VerifyPendingSubscriptions extends Command
             ->lazyById(100)
             ->each(function (OrganizationSubscription $subscription) use ($verifier, &$failures): void {
                 try {
-                    $verifier->verify($subscription);
+                    $outcome = $verifier->verify($subscription);
+
+                    if ($outcome === 'pending'
+                        && $subscription->checkout_expires_at !== null
+                        && $subscription->checkout_expires_at->copy()->addMinutes(30)->isPast()) {
+                        $subscription->update([
+                            'status' => 'cancelled',
+                            'auto_renew' => false,
+                            'canceled_at' => now(),
+                        ]);
+                    }
                 } catch (HttpClientException|RuntimeException $exception) {
                     $failures++;
                     Log::warning('Pending subscription checkout could not be verified.', [

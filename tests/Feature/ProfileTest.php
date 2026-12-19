@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Organization;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -95,5 +96,23 @@ class ProfileTest extends TestCase
             ->assertRedirect('/profile');
 
         $this->assertNotNull($user->fresh());
+    }
+
+    public function test_user_owning_an_organization_cannot_delete_account_until_organization_is_removed(): void
+    {
+        $user = User::factory()->create();
+        $organization = Organization::create([
+            'name' => 'Owned Org',
+            'created_by_id' => $user->id,
+        ]);
+
+        $this->actingAs($user)
+            ->from('/profile')
+            ->delete('/profile', ['password' => 'password'])
+            ->assertRedirect('/profile')
+            ->assertSessionHasErrors('password');
+
+        $this->assertNotNull($user->fresh());
+        $this->assertDatabaseHas('organizations', ['id' => $organization->id]);
     }
 }

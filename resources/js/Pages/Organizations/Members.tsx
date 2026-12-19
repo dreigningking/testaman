@@ -1,5 +1,5 @@
 import React from 'react';
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Ban, Building2, ShieldCheck, UserPlus, Users, Trash2 } from 'lucide-react';
 
@@ -32,6 +32,8 @@ interface Props {
 const roles: OrganizationRole[] = ['ADMIN', 'PROJECT_MANAGER', 'FINANCE_MANAGER', 'MEMBER'];
 
 export default function Members({ organization, members, invitations, userRole, recoveryMode }: Props) {
+    const pageErrors = (usePage().props.errors ?? {}) as Record<string, string>;
+    const actionError = pageErrors.member || pageErrors.role || pageErrors.invitation;
     const { data, setData, post, processing, errors, reset } = useForm<{
         email: string;
         role: OrganizationRole;
@@ -62,6 +64,12 @@ export default function Members({ organization, members, invitations, userRole, 
                 {recoveryMode && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
                         Subscription access is restricted. You can remove organization members to return to the Free plan limits; inviting members and changing roles are unavailable until access is restored.
+                    </div>
+                )}
+
+                {actionError && (
+                    <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-sm text-rose-200">
+                        {actionError}
                     </div>
                 )}
 
